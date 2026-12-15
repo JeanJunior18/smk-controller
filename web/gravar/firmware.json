@@ -1,7 +1,7 @@
 {
-    "version":  "0.7.1",
+    "version":  "0.8.0",
     "model":  "pro",
-    "notes":  "Corrige a identificação dos botões físicos no editor.",
-    "source":  "smk-controller-0.7.1-fonte.zip",
-    "commit":  "914da5c2e7dca3a26436363a2e80eedc63a886b7"
+    "notes":  "A configuração do XPS-10X agora vem de fábrica e o botão BT fica reservado para o Bluetooth. O pânico passou para o CHORD.",
+    "source":  "smk-controller-0.8.0-fonte.zip",
+    "commit":  "8b91388b8e8009680f451448f79ee4ad48eec439"
 }
