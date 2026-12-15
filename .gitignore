@@ -1,0 +1,7 @@
+toolchain/
+build/
+__pycache__/
+tests/*.bin
+
+# Backup do aparelho (pessoal)
+backup-*.json

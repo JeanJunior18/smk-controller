@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMK > XPS-10X | Asher Labs</title>
+  <meta name="description" content="Conecte o SMK-37 e o Roland XPS-10X pelo navegador: veja os controles ao vivo, edite os presets da firmware SMK Controller e teste o XPS.">
+  <link rel="icon" href="img/flask.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="https://asherlabs.com.br" aria-label="Asher Labs">
+      <img src="img/flask.svg" alt="" width="28" height="28">
+      <span>Asher Labs</span>
+    </a>
+    <h1>SMK <span aria-hidden="true">›</span> XPS-10X</h1>
+    <div class="links" id="links">
+      <span class="link" id="link-smk"><i></i>SMK</span>
+      <span class="link" id="link-xps"><i></i>XPS</span>
+      <button class="primary" id="connect">Conectar</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="Instrumentos">
+      <figure class="instrument smk">
+        <svg id="smk" role="img" aria-label="SMK-37"></svg>
+        <figcaption><strong>SMK-37</strong> <span id="smk-caption">desconectado</span></figcaption>
+      </figure>
+      <div class="cable" aria-hidden="true">
+        <svg viewBox="0 0 120 40" preserveAspectRatio="none"><path id="cable-path" d="M0 20 C 40 20, 80 20, 120 20"/></svg>
+        <span class="spark to-xps"></span><span class="spark to-smk"></span>
+      </div>
+      <figure class="instrument xps">
+        <svg id="xps" role="img" aria-label="Roland XPS-10X"></svg>
+        <figcaption><strong>XPS-10X</strong> <span id="xps-caption">desconectado</span></figcaption>
+      </figure>
+    </section>
+
+    <div class="notice" id="notice" hidden></div>
+
+    <nav class="tabs" role="tablist" aria-label="Seções">
+      <button role="tab" aria-selected="true" aria-controls="tab-monitor" id="t-monitor">Monitor</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-editor" id="t-editor">Editor</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-slots" id="t-slots">Presets</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-xps" id="t-xps">Testar o XPS</button>
+    </nav>
+
+    <section class="tab" id="tab-monitor" role="tabpanel" aria-labelledby="t-monitor">
+      <div class="monitor-grid">
+        <div class="panel">
+          <h2>Ponte</h2>
+          <p class="hint">Com o SMK e o XPS ligados neste computador, o site faz o papel do cabo: o que o SMK manda vai para o XPS, e as respostas e o clock do XPS voltam para o SMK.</p>
+          <label class="switch"><input type="checkbox" id="bridge" checked><span>Repassar entre SMK e XPS</span></label>
+          <div class="ports">
+            <label>Entrada do SMK<select id="p-smk-in"></select></label>
+            <label>Saída do SMK<select id="p-smk-out"></select></label>
+            <label>Entrada do XPS<select id="p-xps-in"></select></label>
+            <label>Saída do XPS<select id="p-xps-out"></select></label>
+          </div>
+          <dl class="facts" id="facts"></dl>
+        </div>
+        <div class="panel log-panel">
+          <div class="panel-head">
+            <h2>Mensagens</h2>
+            <button class="ghost" id="log-clear">Limpar</button>
+          </div>
+          <ol class="log" id="log" aria-live="polite"></ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab" id="tab-editor" role="tabpanel" aria-labelledby="t-editor" hidden>
+      <div class="editor-bar">
+        <label>Preset<select id="ed-source"></select></label>
+        <button id="ed-load">Abrir</button>
+        <button id="ed-pull">Puxar do SMK</button>
+        <span class="spacer"></span>
+        <button id="ed-file-open">Abrir arquivo</button>
+        <button id="ed-file-save">Baixar arquivo</button>
+        <label class="check-inline"><input type="checkbox" id="ed-auto"> Mandar ao SMK a cada mudança</label>
+        <button id="ed-live">Testar no SMK</button>
+        <button class="primary" id="ed-store">Salvar no SMK</button>
+        <input type="file" id="ed-file" accept=".json,.smkp" hidden>
+      </div>
+      <div class="editor-grid">
+        <div class="panel">
+          <h2>Preset</h2>
+          <form id="ed-header" class="form"></form>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 id="ctl-title">Escolha um controle</h2>
+            <button class="ghost" id="ed-learn" aria-pressed="false">Tocar no SMK para escolher</button>
+          </div>
+          <div class="banks" id="ed-banks"></div>
+          <ol class="padgrid" id="ed-pads"></ol>
+          <form id="ed-control" class="form"></form>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab" id="tab-slots" role="tabpanel" aria-labelledby="t-slots" hidden>
+      <div class="editor-bar">
+        <button id="sl-refresh">Ler os 8 slots</button>
+        <span class="spacer"></span>
+        <button id="sl-backup">Baixar backup</button>
+        <button id="sl-restore">Restaurar backup</button>
+        <input type="file" id="sl-file" accept=".json" hidden>
+      </div>
+      <ol class="slots" id="slots"></ol>
+    </section>
+
+    <section class="tab" id="tab-xps" role="tabpanel" aria-labelledby="t-xps" hidden>
+      <div class="xps-grid">
+        <div class="panel">
+          <h2>Tones</h2>
+          <div class="row">
+            <label>Parte<select id="x-part"></select></label>
+            <label>Código<input id="x-code" placeholder="C0784" size="7" autocomplete="off"></label>
+            <button id="x-send">Trocar tone</button>
+            <button id="x-read">Ler tone da parte</button>
+          </div>
+          <div id="x-tones"></div>
+        </div>
+        <div class="panel">
+          <h2>Efeitos e partes</h2>
+          <div class="sliders" id="x-sliders"></div>
+          <div class="row">
+            <button id="x-note">Tocar acorde</button>
+            <button class="danger" id="x-panic">Pânico</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Firmware SMK Controller, de código aberto (GPLv3) sobre a base da M-VAVE. O site funciona no Chrome e no Edge, que têm Web MIDI.</p>
+  </footer>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

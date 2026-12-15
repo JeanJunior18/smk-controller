@@ -1,0 +1,7 @@
+#ifndef SMK37_CONTROLS_H
+#define SMK37_CONTROLS_H
+#include "fm1.h"
+enum { SMK37_BUTTON, SMK37_KEY, SMK37_PRESSURE, SMK37_PAD,
+       SMK37_ENCODER, SMK37_COMBINATION, SMK37_PEDAL, SMK37_FADER };
+void smk37_controls_panic(void);
+#endif

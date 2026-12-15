@@ -1,0 +1,497 @@
+/* ctl.c inteiro contra um SDK falso: flash, USB e relógio simulados. */
+#include <stdio.h>
+#include <string.h>
+#include "ctl.h"
+#include "smk_proto.h"
+#include "smk37_controls.h"
+#include "smk_default_preset.inc"
+
+static uint8_t flash[536576];
+static uint8_t usb[65536];
+static size_t usb_n, usb_msgs;
+static uint32_t now_ms;
+static int bt_calls, bt_last = -1, panics, usb_full;
+static int fails;
+#define CHECK(c, msg) do { if (!(c)) { ++fails; printf("FALHA %s (linha %d)\n", msg, __LINE__); } } while (0)
+
+int fm1_midi_send_port(unsigned port, const uint8_t *m, size_t n)
+{
+    if (port != FM1_MIDI_USB) { ++fails; printf("FALHA porta %u\n", port); }
+    if (n > SMK_MAX_TX) { ++fails; printf("FALHA mensagem de %zu bytes\n", n); }
+    if (usb_full) { --usb_full; return -2; }
+    memcpy(usb + usb_n, m, n); usb_n += n; ++usb_msgs;
+    return 0;
+}
+uint32_t fm1_millis(void) { return now_ms; }
+void fm1_control_request(void) {}
+int fm1_bluetooth_configure(unsigned f) { ++bt_calls; bt_last = (int)f; return 0; }
+int fm1_flash_read(uint32_t o, void *d, size_t n) { memcpy(d, flash + o, n); return 0; }
+int fm1_flash_write(uint32_t o, const void *d, size_t n)
+{
+    const uint8_t *s = d;
+    for (size_t i = 0; i < n; ++i) {
+        if ((flash[o + i] & s[i]) != s[i]) return -4;   /* precisa apagar */
+        flash[o + i] &= s[i];
+    }
+    return 0;
+}
+int fm1_flash_erase(uint32_t o) { if (o % 4096) return -1; memset(flash + o, 0xFF, 4096); return 0; }
+void smk37_controls_panic(void) { ++panics; }
+static int leds_lit = 0x3FFF;
+void fm1_led_set(unsigned k, int on) { if (on) leds_lit |= 1 << k; else leds_lit &= ~(1 << k); }
+
+static void clear(void) { usb_n = usb_msgs = 0; }
+static void send_frame(const uint8_t *f, size_t n) { CHECK(ctl_sysex(f, n) == 1, "sysex aceito"); ctl_poll(); }
+static void cmd(uint8_t c, const uint8_t *pl, size_t n)
+{
+    uint8_t f[64];
+    int k = smk_frame(c, pl, n, f, sizeof f);
+    send_frame(f, (size_t)k);
+}
+/* último ACK recebido: retorna erro ou -1 */
+static int last_ack(uint8_t want_cmd)
+{
+    for (size_t i = usb_n; i >= 8; --i) {
+        const uint8_t *f = usb + i - 8;
+        if (f[0] == 0xF0 && f[4] == SMK_CMD_ACK && f[7] == 0xF7)
+            return f[5] == want_cmd ? f[6] : -2;
+    }
+    return -1;
+}
+
+static void write_preset(uint8_t slot, const uint8_t *p, int store)
+{
+    uint8_t f[SMK_MAX_TX];
+    for (unsigned c = 0; c < SMK_N_CHUNKS; ++c) {
+        int n = smk_frame_chunk(SMK_CMD_WRITE, slot, (uint8_t)c, p, f, sizeof f);
+        clear(); send_frame(f, (size_t)n);
+        CHECK(last_ack(SMK_CMD_WRITE) == SMK_ERR_OK, "ack WRITE");
+    }
+    clear();
+    cmd(store ? SMK_CMD_STORE : SMK_CMD_LIVE, &slot, 1);
+}
+
+int main(void)
+{
+    memset(flash, 0xFF, sizeof flash);
+    ctl_init();
+    ctl_poll();                                    /* boot: flash vazia */
+    CHECK(ctl_active(), "começa no modo controlador");
+    CHECK(bt_last == 0, "bluetooth desligado no boot");
+    CHECK(ctl_led_mask() == 0, "LEDs de botão apagados no boot");
+
+    /* Sem preset na flash: preset mínimo (teclas no canal 1, knobs desligados) */
+    clear();
+    ctl_control_event(SMK37_ENCODER, 0, 5);
+    CHECK(usb_n == 0, "knob desligado no preset mínimo");
+    ctl_control_event(SMK37_KEY, 0, 100);
+    CHECK(usb_n == 3 && usb[0] == 0x90 && usb[1] == 48, "tecla no canal 1");
+    ctl_control_event(SMK37_KEY, 0, 0);
+    ctl_control_event(SMK37_PEDAL, 0, 0);
+    CHECK(usb_n == 6, "pedal solto repetido não manda nada");
+    ctl_control_event(SMK37_PEDAL, 0, 127);
+    CHECK(usb_n == 9 && usb[6] == 0xB0 && usb[7] == 64 && usb[8] == 127, "pedal no preset mínimo");
+    ctl_control_event(SMK37_PEDAL, 0, 0);
+
+    /* IDENTIFY */
+    clear(); cmd(SMK_CMD_IDENTIFY, 0, 0);
+    CHECK(usb_n == 13 && usb[4] == SMK_CMD_IDENTIFY && usb[5] == CTL_FW_MAJOR && usb[8] == SMK_SCHEMA_VERSION && usb[10] == 0x7F, "identify");
+
+    /* Grava um preset modificado no slot 3 (knob 1 = CC20) */
+    static uint8_t p[SMK_PRESET_SIZE];
+    memcpy(p, smk_default_preset, sizeof p);
+    p[SMK_SLOTS_OFFSET + SMK_IDX_KNOB * SMK_SLOT_SIZE + SMK_S_PARAM] = 20;
+    memcpy(p + SMK_P_NAME, "Teste 3\0\0", 9);
+    smk_preset_seal(p);
+    write_preset(3, p, 1);
+    CHECK(last_ack(SMK_CMD_STORE) == SMK_ERR_OK, "STORE ok");
+    CHECK(!memcmp(flash + (CTL_FIRST_SECTOR + 3) * 4096, p, SMK_PRESET_SIZE), "preset na flash, setor 10");
+    CHECK(flash[(CTL_FIRST_SECTOR + 3) * 4096 + SMK_PRESET_SIZE] == 0xFF, "resto do setor intacto");
+
+    /* STORE sem todos os blocos -> INCOMPLETE */
+    uint8_t f[SMK_MAX_TX];
+    int k = smk_frame_chunk(SMK_CMD_WRITE, 4, 0, p, f, sizeof f);
+    send_frame(f, (size_t)k);
+    clear(); { uint8_t s = 4; cmd(SMK_CMD_STORE, &s, 1); }
+    CHECK(last_ack(SMK_CMD_STORE) == SMK_ERR_INCOMPLETE, "STORE incompleto recusado");
+
+    /* Bloco corrompido -> BAD_CRC */
+    k = smk_frame_chunk(SMK_CMD_WRITE, 4, 1, p, f, sizeof f);
+    f[20] ^= 1;
+    clear(); send_frame(f, (size_t)k);
+    CHECK(last_ack(SMK_CMD_WRITE) == SMK_ERR_BAD_CRC, "bloco corrompido");
+
+    /* SELECT 3 -> knob manda CC20 */
+    clear(); { uint8_t s = 3; cmd(SMK_CMD_SELECT, &s, 1); }
+    CHECK(last_ack(SMK_CMD_SELECT) == SMK_ERR_OK, "SELECT ok");
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 7);
+    CHECK(usb_n == 3 && usb[1] == 20 && usb[2] == 64 + 7, "knob com preset 3 (começa em 64)");
+
+    /* SELECT de slot vazio -> erro, mantém o atual */
+    clear(); { uint8_t s = 5; cmd(SMK_CMD_SELECT, &s, 1); }
+    CHECK(last_ack(SMK_CMD_SELECT) == SMK_ERR_BAD_SCHEMA, "SELECT vazio recusado");
+
+    /* READ do slot 3, bloco a bloco, reconstrói o preset */
+    static uint8_t back[SMK_PRESET_SIZE];
+    for (unsigned c = 0; c < SMK_N_CHUNKS; ++c) {
+        uint8_t pl[2] = { 3, (uint8_t)c }, rc, sl, ch;
+        const uint8_t *rp; size_t rn;
+        clear(); cmd(SMK_CMD_READ, pl, 2);
+        CHECK(smk_frame_parse(usb, usb_n, &rc, &rp, &rn) == 0 && rc == SMK_CMD_READ, "frame READ");
+        CHECK(smk_chunk_apply(rp, rn, back, &sl, &ch) == SMK_ERR_OK && ch == c, "bloco READ");
+    }
+    CHECK(!memcmp(back, p, SMK_PRESET_SIZE), "READ reconstrói");
+
+    /* LIVE no slot 6: aplica sem gravar */
+    p[SMK_SLOTS_OFFSET + SMK_IDX_KNOB * SMK_SLOT_SIZE + SMK_S_PARAM] = 21;
+    smk_preset_seal(p);
+    write_preset(6, p, 0);
+    CHECK(last_ack(SMK_CMD_LIVE) == SMK_ERR_OK, "LIVE ok");
+    CHECK(flash[(CTL_FIRST_SECTOR + 6) * 4096] == 0xFF, "LIVE não grava flash");
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 21, "LIVE ativo");
+
+    /* SHIFT + pad 4 -> preset 3 */
+    ctl_control_event(SMK37_BUTTON, 0, 1);
+    clear(); ctl_control_event(SMK37_PAD, 3, 100); ctl_control_event(SMK37_PAD, 3, 0);
+    ctl_control_event(SMK37_BUTTON, 0, 0);
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 20, "SHIFT+pad troca preset");
+
+    /* Bancos: FADER BANK (1) faders; toque em KNOB BANK (0) knobs; SEQ (15) pads */
+#define PRESS(id) do { ctl_control_event(SMK37_BUTTON, id, 1); ctl_control_event(SMK37_BUTTON, id, 0); } while (0)
+    PRESS(1);
+    CHECK(ctl_led_mask() == (1u << 1), "LED FADER BANK");
+    clear(); ctl_control_event(SMK37_FADER, 0, 90);
+    CHECK(usb_n == 3 && usb[0] == 0xB4 && usb[1] == 11, "fader banco 2");
+    PRESS(0);
+    clear(); ctl_control_event(SMK37_ENCODER, 4, 2);
+    CHECK(usb_n == 3 && usb[0] == 0xB4 && usb[1] == 91, "knob banco 2 (K5 reverb ch5)");
+    CHECK(ctl_led_mask() == ((1u << 0) | (1u << 1)), "LED KNOB BANK");
+    PRESS(15);
+    CHECK(ctl_led_mask() & (1u << 15), "LED SEQ = banco dos pads");
+    PRESS(15); PRESS(0); PRESS(1);
+    CHECK(ctl_led_mask() == 0, "bancos de volta ao 1");
+
+    /* KNOB BANK segurado + pad = SHIFT: troca preset e NÃO troca banco dos knobs */
+    ctl_control_event(SMK37_BUTTON, 0, 1);
+    ctl_control_event(SMK37_PAD, 6, 100); ctl_control_event(SMK37_PAD, 6, 0);
+    ctl_control_event(SMK37_BUTTON, 0, 0);
+    CHECK(!(ctl_led_mask() & 1u), "SHIFT não trocou banco dos knobs");
+
+    /* < e >: percorre só os slots válidos (3 e 6 não existem na flash; 6 foi LIVE) */
+    clear(); { uint8_t s = 3; cmd(SMK_CMD_SELECT, &s, 1); }
+    PRESS(3);   /* > : só existe o 3 na flash -> continua no 3 */
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 20, "> sem outro slot fica no 3");
+    p[SMK_SLOTS_OFFSET + SMK_IDX_KNOB * SMK_SLOT_SIZE + SMK_S_PARAM] = 30;
+    smk_preset_seal(p);
+    write_preset(5, p, 1);
+    PRESS(3);
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 30, "> foi para o 5");
+    PRESS(3);
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 20, "> deu a volta para o 3");
+    PRESS(2);
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 30, "< voltou para o 5");
+
+    /* OCTAVE -/+ (limite +-3) com LEDs */
+    PRESS(5);
+    clear(); ctl_control_event(SMK37_KEY, 0, 100);
+    CHECK(usb[1] == 60, "oitava +1");
+    ctl_control_event(SMK37_KEY, 0, 0);
+    CHECK(ctl_led_mask() == (1u << 5), "LED OCTAVE+");
+    PRESS(4); PRESS(4); PRESS(4); PRESS(4); PRESS(4);
+    clear(); ctl_control_event(SMK37_KEY, 0, 100);
+    CHECK(usb[1] == 48 - 36, "oitava -3 (limite)");
+    ctl_control_event(SMK37_KEY, 0, 0);
+    CHECK(ctl_led_mask() == (1u << 4), "LED OCTAVE-");
+    PRESS(5); PRESS(5); PRESS(5);
+
+    /* SEQ PLAY: Start / Stop */
+    clear(); PRESS(16);
+    CHECK(usb_n == 1 && usb[0] == 0xFA && (ctl_led_mask() & (1u << 16)), "Start + LED");
+    clear(); PRESS(16);
+    CHECK(usb_n == 1 && usb[0] == 0xFC && !(ctl_led_mask() & (1u << 16)), "Stop");
+
+    /* Botões-slot com LED: só valem com o preset XPS v4 no slot ativo */
+    { static uint8_t v4[SMK_PRESET_SIZE];
+      memcpy(v4, smk_default_preset, sizeof v4); v4[SMK_P_FLAGS] = 0; smk_preset_seal(v4);   /* sem BOOT */
+      write_preset(2, v4, 1); }
+    { uint8_t sl = 2; cmd(SMK_CMD_SELECT, &sl, 1); }
+    clear(); PRESS(13);
+    CHECK(usb_n == 3 && usb[0] == 0xB6 && usb[1] == 64 && usb[2] == 127, "PARAM = sustain on");
+    CHECK(ctl_led_mask() & (1u << 13), "LED PARAM aceso com sustain");
+    clear(); PRESS(13);
+    CHECK(usb[2] == 0 && !(ctl_led_mask() & (1u << 13)), "PARAM desliga e apaga");
+    ctl_control_event(SMK37_BUTTON, 11, 1);
+    CHECK(ctl_led_mask() & (1u << 11), "LED BT aceso enquanto apertado");
+    ctl_control_event(SMK37_BUTTON, 11, 0);
+    CHECK(!(ctl_led_mask() & (1u << 11)), "LED BT apaga ao soltar");
+    clear(); PRESS(10);
+    CHECK(usb_n == 0 && (ctl_led_mask() & (1u << 10)), "GLOBAL abre o menu sem mandar MIDI");
+    PRESS(10);
+    CHECK(!(ctl_led_mask() & (1u << 10)), "GLOBAL fecha o menu");
+    { uint8_t sl = 5; cmd(SMK_CMD_SELECT, &sl, 1); }   /* volta ao slot 5 para os testes de learn */
+
+    /* Learn de tone: SEQ REC + pad 8 -> RQ1 da parte 7 -> resposta DT1 do XPS */
+    PRESS(17);
+    CHECK(ctl_led_mask() & (1u << 17), "LED SEQ REC armado");
+    clear(); ctl_control_event(SMK37_PAD, 7, 100); ctl_control_event(SMK37_PAD, 7, 0);
+    { const uint8_t rq[] = { 0xF0, 0x41, 0x10, 0x01, 0x06, 0x09, 0x11, 0x01, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x50, 0x28, 0xF7 };
+      CHECK(usb_n == sizeof rq && !memcmp(usb, rq, sizeof rq), "RQ1 da parte 7 (checksum 0x28)"); }
+    { uint8_t dt[13 + 0x50] = { 0xF0, 0x41, 0x10, 0x01, 0x06, 0x09, 0x12, 0x01, 0x00, 0x07, 0x00 };
+      dt[11 + 2] = 71; dt[11 + 3] = 72; dt[11 + 4] = 30; dt[11 + 0x4D] = 6; dt[sizeof dt - 1] = 0xF7;
+      CHECK(ctl_sysex(dt, sizeof dt) == 1, "resposta do XPS aceita");
+      ctl_poll(); }
+    CHECK(!(ctl_led_mask() & (1u << 17)), "learn desarma depois de gravar");
+    { const uint8_t *fs = flash + (CTL_FIRST_SECTOR + 5) * 4096 + SMK_SLOTS_OFFSET + (SMK_IDX_PAD + 7) * SMK_SLOT_SIZE;
+      CHECK(smk_preset_check(flash + (CTL_FIRST_SECTOR + 5) * 4096, SMK_PRESET_SIZE) == SMK_ERR_OK, "preset salvo íntegro");
+      CHECK(fs[SMK_S_KIND] == SMK_KIND_PROGRAM && fs[SMK_S_CH] == 6 && fs[SMK_S_PARAM] == 30 &&
+            fs[SMK_S_BANK_MSB] == 71 && fs[SMK_S_BANK_LSB] == 72, "tone da parte 7 gravado no pad 8 do slot 5"); }
+    { int lit = 0, white = 0;
+      for (unsigned t = 0; t < 8; ++t) { now_ms += 125; uint32_t c = ctl_pad_color(7); lit |= c != 0; white |= c == 0x646464; }
+      CHECK(lit && white, "pad pisca em branco");
+      now_ms += 2000;
+      CHECK(ctl_pad_color(7) == 0x002F64, "depois fica azul (pad estava vazio, brilho limitado)"); }
+    clear(); ctl_control_event(SMK37_PAD, 7, 100); ctl_control_event(SMK37_PAD, 7, 0);
+    CHECK(usb_n == 8 && usb[2] == 71 && usb[5] == 72 && usb[6] == 0xC6 && usb[7] == 30, "pad 8 agora troca o tone");
+    { struct ctl_view lv; ctl_view_get(&lv);
+      CHECK(!strcmp(lv.tone, "C0671") && lv.tone_pad == 8 && lv.tone_msb == 71 && lv.tone_lsb == 72 && lv.tone_pc == 30,
+            "tela: tone do learn sem nome mostra código, pad e msb/lsb/pc"); }
+
+    /* XPS não responde e nada foi visto: pisca vermelho, nada é gravado */
+    PRESS(17);
+    clear(); ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0);
+    now_ms += 900; ctl_poll();
+    { int red = 0; for (unsigned t = 0; t < 8; ++t) { now_ms += 125; red |= ctl_pad_color(8) == 0x640000; }
+      CHECK(red, "sem resposta: pisca vermelho"); }
+    CHECK(!(ctl_led_mask() & (1u << 17)), "desarmou no timeout");
+
+    /* Sem resposta, mas o XPS tinha anunciado um PC: usa o anunciado */
+    { uint8_t b0[] = { 0xB6, 0, 87 }, b1[] = { 0xB6, 32, 64 }, pc[] = { 0xC6, 5 };
+      ctl_midi_in(b0, 3); ctl_midi_in(b1, 3); ctl_midi_in(pc, 2); }
+    PRESS(17);
+    ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0);
+    now_ms += 900; ctl_poll();
+    { const uint8_t *fs = flash + (CTL_FIRST_SECTOR + 5) * 4096 + SMK_SLOTS_OFFSET + (SMK_IDX_PAD + 8) * SMK_SLOT_SIZE;
+      CHECK(fs[SMK_S_KIND] == SMK_KIND_PROGRAM && fs[SMK_S_PARAM] == 5 && fs[SMK_S_BANK_MSB] == 87, "fallback pelo PC anunciado"); }
+    now_ms += 2000;
+
+    /* LEARN: eventos de knob, tecla e botão */
+    { uint8_t on = 1; clear(); cmd(SMK_CMD_LEARN, &on, 1); }
+    clear(); ctl_control_event(SMK37_ENCODER, 4, 3);
+    CHECK(usb_n == 3 + 8 && usb[3] == 0xF0 && usb[7] == SMK_CMD_EVENT && usb[8] == SMK_IDX_KNOB + 4 && usb[9] == usb[2], "EVENT knob (banco 1, K5)");
+    clear(); ctl_control_event(SMK37_KEY, 2, 90);
+    CHECK(usb[3 + 4] == SMK_CMD_EVENT && usb[3 + 5] == SMK_EVENT_KEY && usb[3 + 6] == 2, "EVENT tecla");
+    clear(); ctl_control_event(SMK37_BUTTON, 9, 1);
+    CHECK(usb[4] == SMK_CMD_EVENT && usb[5] == SMK_EVENT_BUTTON_BASE + 9 && usb[6] == 127, "EVENT botão");
+    ctl_control_event(SMK37_BUTTON, 9, 0);
+    { uint8_t off = 0; cmd(SMK_CMD_LEARN, &off, 1); }
+    ctl_control_event(SMK37_KEY, 2, 0);
+
+    /* Resposta com porta cheia é reenviada no próximo poll */
+    usb_full = 1;
+    clear(); cmd(SMK_CMD_IDENTIFY, 0, 0);
+    CHECK(usb_n == 0, "porta cheia");
+    ctl_poll();
+    CHECK(usb_n == 13, "reenvio");
+
+    /* Sem groovebox: PATCH segurado não muda nada */
+    ctl_control_event(SMK37_BUTTON, 12, 1);
+    now_ms += 3000; ctl_poll();
+    ctl_control_event(SMK37_BUTTON, 12, 0);
+    CHECK(ctl_active() && ctl_control_event(SMK37_KEY, 0, 100) == 1, "sempre controlador");
+    ctl_control_event(SMK37_KEY, 0, 0);
+
+    /* Tela: nome do tone, código, ação e bancos */
+    { static uint8_t v6[SMK_PRESET_SIZE];
+      memcpy(v6, smk_default_preset, sizeof v6); v6[SMK_P_FLAGS] = 0; smk_preset_seal(v6);
+      write_preset(1, v6, 1); uint8_t sl = 1; cmd(SMK_CMD_SELECT, &sl, 1); }
+    struct ctl_view v;
+    ctl_view_get(&v);
+    CHECK(!strcmp(v.preset, "XPS-10X v6") && v.slot == 1, "tela: preset");
+    ctl_control_event(SMK37_PAD, 2, 100); ctl_control_event(SMK37_PAD, 2, 0);
+    ctl_view_get(&v);
+    CHECK(!strcmp(v.tone, "Pulstar Ld") && !strcmp(v.tone_id, "C0784") && v.tone_part == 7, "tela: tone do pad 3");
+    CHECK(v.tone_pad == 3 && v.tone_bank == 1 && v.tone_msb == 71 && v.tone_lsb == 73 && v.tone_pc == 15, "tela: pad e msb/lsb/pc");
+    { uint32_t sel = ctl_pad_color(2), other = ctl_pad_color(0);
+      CHECK(sel == 0x640064 && other == 0x00071F && ctl_pad_color(15) == 0, "LED: pad do tone ativo forte, outros fracos, vazio apagado"); }
+    ctl_control_event(SMK37_ENCODER, 0, 3);
+    ctl_view_get(&v);
+    CHECK(!strcmp(v.action, "CUTOFF P7") && v.value == 67, "tela: knob cutoff");
+    ctl_control_event(SMK37_BUTTON, 1, 1); ctl_control_event(SMK37_BUTTON, 1, 0);
+    ctl_control_event(SMK37_FADER, 2, 100);
+    ctl_view_get(&v);
+    CHECK(!strcmp(v.action, "DELAY GERAL") && v.value == 100 && v.fader_bank == 1, "tela: delay geral no F3 b2");
+    PRESS(13);
+    ctl_view_get(&v);
+    CHECK(v.sustain && !strcmp(v.action, "SUSTAIN ON"), "tela: sustain");
+    PRESS(13); PRESS(1);
+    { uint32_t before = v.version; PRESS(5); ctl_view_get(&v);
+      CHECK(v.octave == 1 && v.version != before && !strcmp(v.action, "OITAVA +1"), "tela: oitava"); PRESS(4); }
+
+    /* Menu GLOBAL (preset no slot 1): canal das teclas, velocity fixa, salva ao fechar */
+    PRESS(10);
+    ctl_view_get(&v);
+    CHECK(v.global && v.gsel == 0 && v.gval[CTL_G_KEYCH] == 6 && v.gsaved && (ctl_led_mask() & (1u << 10)), "global: abre no canal 7");
+    clear(); ctl_control_event(SMK37_ENCODER, 3, -2);
+    CHECK(usb_n == 0, "global: knob não manda CC com o menu aberto");
+    clear(); ctl_control_event(SMK37_KEY, 0, 90); ctl_control_event(SMK37_KEY, 0, 0);
+    CHECK(usb_n >= 3 && usb[0] == 0x94, "global: teclas já tocam no canal 5");
+    PRESS(3); ctl_control_event(SMK37_ENCODER, 0, 5);           /* curva: satura em FIXA */
+    PRESS(3); ctl_control_event(SMK37_ENCODER, 0, -40);         /* vel fixa 100 -> 60 */
+    PRESS(2); PRESS(2); PRESS(2); PRESS(3);                     /* 2 -> 1 -> 0 -> 4 (dá a volta) -> 0 */
+    ctl_view_get(&v);
+    CHECK(v.gsel == 0 && v.gval[CTL_G_CURVE] == SMK_VEL_FIXED && v.gval[CTL_G_VFIX] == 60, "global: navegação e valores");
+    clear(); ctl_control_event(SMK37_KEY, 0, 127);
+    CHECK(usb_n >= 3 && usb[2] == 60, "global: velocity fixa 60");
+    ctl_control_event(SMK37_KEY, 0, 0);
+    PRESS(10); ctl_poll();
+    ctl_view_get(&v);
+    { const uint8_t *fp = flash + (CTL_FIRST_SECTOR + 1) * 4096;
+      CHECK(!v.global && !strcmp(v.action, "CONFIG SALVA") && smk_preset_check(fp, SMK_PRESET_SIZE) == SMK_ERR_OK &&
+            fp[SMK_P_KEY_CH] == 4 && fp[SMK_P_VEL_CURVE] == SMK_VEL_FIXED && fp[SMK_P_VEL_FIXED] == 60, "global: salvo no slot 1"); }
+    PRESS(10); PRESS(10);
+    ctl_view_get(&v);
+    CHECK(!strcmp(v.action, "CONFIG SEM MUDANCA"), "global: fechar sem mudar não grava");
+
+    /* Arpejador (slot 1: canal das teclas 5, velocity fixa 60, oitava 0). Clock do XPS: 6 pulsos = 1/16 */
+    { static const uint8_t f8 = 0xF8;
+#define CLOCK(k) do { for (int c_ = 0; c_ < (k); ++c_) { now_ms += 21; ctl_midi_in(&f8, 1); } ctl_poll(); } while (0)
+      CLOCK(4);
+      PRESS(6);
+      CHECK((ctl_led_mask() & (1u << 6)) && !strcmp((ctl_view_get(&v), v.action), "ARP ON") && v.arp_on, "arp: liga no ARP");
+      clear();
+      ctl_control_event(SMK37_KEY, 4, 100); ctl_control_event(SMK37_KEY, 0, 100);
+      CHECK(usb_n == 0, "arp: teclas não tocam direto");
+      ctl_poll();
+      CHECK(usb_n == 3 && usb[0] == 0x94 && usb[1] == 48 && usb[2] == 60, "arp: primeira nota na hora (UP: a mais grave)");
+      clear(); CLOCK(6);
+      CHECK(usb_n == 6 && usb[0] == 0x84 && usb[1] == 48 && usb[3] == 0x94 && usb[4] == 52, "arp: UP, depois a mais aguda");
+      ctl_view_get(&v);
+      CHECK(v.clock_ext && v.bpm >= 117 && v.bpm <= 121, "arp: BPM do clock do XPS (~119)");
+      clear(); now_ms += 100; ctl_poll();
+      CHECK(usb_n == 3 && usb[0] == 0x84 && usb[1] == 52, "arp: gate fecha a nota antes do próximo passo");
+      clear(); CLOCK(6);
+      CHECK(usb_n == 3 && usb[1] == 48, "arp: volta para a primeira (C)");
+      clear(); ctl_control_event(SMK37_KEY, 4, 0); ctl_control_event(SMK37_KEY, 0, 0); ctl_poll();
+      CHECK(usb_n == 3 && usb[0] == 0x84 && usb[1] == 48, "arp: soltar tudo para");
+      clear(); CLOCK(12);
+      CHECK(usb_n == 0, "arp: parado sem teclas");
+      /* hold: SHIFT + ARP; acorde continua depois de soltar; acorde novo troca */
+      ctl_control_event(SMK37_BUTTON, 0, 1); PRESS(6); ctl_control_event(SMK37_BUTTON, 0, 0);
+      ctl_view_get(&v);
+      CHECK(v.arp_hold && v.arp_on && v.knob_bank == 0, "arp: SHIFT+ARP liga hold sem trocar banco");
+      ctl_control_event(SMK37_KEY, 7, 100); ctl_control_event(SMK37_KEY, 7, 0); ctl_poll();
+      clear(); CLOCK(6);
+      CHECK(usb_n >= 3 && usb[usb_n - 2] == 55, "arp: hold segura a nota");
+      ctl_control_event(SMK37_KEY, 2, 100); ctl_control_event(SMK37_KEY, 2, 0); ctl_poll();
+      clear(); CLOCK(6);
+      CHECK(usb_n >= 3 && usb[usb_n - 2] == 50, "arp: acorde novo troca o do hold");
+      /* sem clock: segue no último tempo medido */
+      clear(); now_ms += 600; ctl_poll(); clear();
+      for (int i = 0; i < 30; ++i) { now_ms += 5; ctl_poll(); }
+      CHECK(usb_n >= 3 && usb[usb_n - 2] == 50, "arp: sem clock continua no tempo interno");
+      ctl_view_get(&v);
+      CHECK(!v.clock_ext, "arp: tela mostra clock interno");
+      /* menu: modo DOWN e 1/8 (12 pulsos) */
+      PRESS(10);
+      for (int i = 0; i < 5; ++i) PRESS(3);
+      ctl_control_event(SMK37_ENCODER, 0, 1);                       /* ARP MODO: UP -> DOWN */
+      PRESS(3); ctl_control_event(SMK37_ENCODER, 0, -2);            /* ARP NOTA: 1/16 -> 1/8 */
+      ctl_view_get(&v);
+      CHECK(v.gsel == CTL_G_ARP_DIV && v.arp_mode == 1 && v.arp_div == 1, "arp: menu muda modo e nota");
+      PRESS(10); ctl_poll();
+      { const uint8_t *fp = flash + (CTL_FIRST_SECTOR + 1) * 4096;
+        CHECK(fp[SMK_P_ARP_MODE] == 1 && fp[SMK_P_ARP_DIV] == 4, "arp: config salva no preset (1/8 = byte 4)"); }
+      ctl_control_event(SMK37_KEY, 0, 100); ctl_control_event(SMK37_KEY, 4, 100); ctl_poll();
+      clear(); CLOCK(6);
+      CHECK(usb_n == 0 || usb[0] == 0x84, "arp: 1/8 não toca em 6 pulsos");
+      clear(); CLOCK(6);
+      CHECK(usb_n >= 3 && usb[usb_n - 2] == 48, "arp: DOWN, segunda nota é a mais grave");
+      clear(); PRESS(6);
+      CHECK(!(ctl_led_mask() & (1u << 6)) && usb_n == 3 && usb[0] == 0x84, "arp: desliga e solta a nota");
+      clear(); ctl_control_event(SMK37_KEY, 0, 0); ctl_control_event(SMK37_KEY, 4, 0);
+      CHECK(usb_n == 0, "arp: soltar teclas do arp não manda nota solta");
+      ctl_control_event(SMK37_BUTTON, 0, 1); PRESS(6); ctl_control_event(SMK37_BUTTON, 0, 0);   /* hold off */
+      clear(); ctl_control_event(SMK37_KEY, 0, 100);
+      CHECK(usb_n == 3 && usb[0] == 0x94 && usb[1] == 48, "arp: desligado, teclas voltam a tocar direto");
+      ctl_control_event(SMK37_KEY, 0, 0);
+#undef CLOCK
+    }
+
+    /* Rodas: chegam cruas (0..639). Sem calibração: repouso = 1ª leitura, curso aprendido. */
+#define WHEEL(w, raw) do { clear(); ctl_control_event(SMK37_FADER, 4 + (w), (raw)); } while (0)
+    WHEEL(0, 300);
+    CHECK(usb_n == 0 || (usb[0] & 0xF0) == 0xE0, "rodas: pitch no repouso");
+    WHEEL(0, 360);
+    CHECK(usb_n == 3 && (usb[0] & 0xF0) == 0xE0 && usb[2] == 127, "rodas: pitch no fim do curso suposto = máximo");
+    WHEEL(0, 420); WHEEL(0, 360);
+    CHECK(usb_n == 3 && usb[2] > 64 && usb[2] < 127, "rodas: curso aprendido (420 vira o fim)");
+    WHEEL(0, 302);
+    CHECK(usb_n == 3 && usb[2] == 64 && usb[1] == 0, "rodas: zona morta no centro");
+    WHEEL(1, 500); WHEEL(1, 400);
+    CHECK(usb_n == 3 && (usb[0] & 0xF0) == 0xB0 && usb[1] == 1 && usb[2] == 127, "rodas: mod invertida é detectada");
+    WHEEL(1, 450);
+    CHECK(usb_n == 3 && usb[2] > 50 && usb[2] < 75, "rodas: mod no meio");
+    WHEEL(1, 500);
+    CHECK(usb_n == 3 && usb[2] == 0, "rodas: mod volta a 0 no repouso");
+    /* Calibração pelo menu: CALIB RODAS é o último item (< a partir do 1º dá a volta) */
+    { static uint8_t before[SMK_PRESET_SIZE];
+      const uint8_t *s0 = flash + CTL_FIRST_SECTOR * 4096;
+      memcpy(before, s0, sizeof before);
+      PRESS(10); PRESS(2);
+      ctl_view_get(&v);
+      CHECK(v.gsel == CTL_G_CAL && v.gval[CTL_G_CAL] == 0, "calib: item no menu (AUTO)");
+      ctl_control_event(SMK37_ENCODER, 0, 1);
+      WHEEL(0, 320); WHEEL(1, 40);
+      ctl_view_get(&v);
+      CHECK(v.cal_state == 1 && v.wraw[0] == 320 && v.wraw[1] == 40 && usb_n == 0, "calib: etapa 1 mostra leitura e não manda MIDI");
+      ctl_control_event(SMK37_ENCODER, 0, 1);
+      WHEEL(0, 100); WHEEL(0, 560); WHEEL(0, 330); WHEEL(1, 600); WHEEL(1, 45);
+      ctl_control_event(SMK37_ENCODER, 0, 1); ctl_poll();
+      ctl_view_get(&v);
+      CHECK(v.cal_state == 0 && !strcmp(v.action, "RODAS CALIBRADAS") && v.gval[CTL_G_CAL] == 1, "calib: salva");
+      CHECK(!memcmp(s0, before, sizeof before), "calib: preset do slot 0 continua igual");
+      { const uint32_t *mg = (const uint32_t *)(s0 + 4096 - 16); CHECK(*mg == 0x4C414357u, "calib: registro no fim do setor"); }
+      PRESS(10);
+      WHEEL(0, 560); CHECK(usb_n == 3 && usb[2] == 127, "calib: pitch máximo no fim calibrado");
+      WHEEL(0, 100); CHECK(usb_n == 3 && usb[2] == 0, "calib: pitch mínimo");
+      WHEEL(1, 600); CHECK(usb_n == 3 && usb[2] == 127, "calib: mod máxima");
+      WHEEL(1, 40);  CHECK(usb_n == 3 && usb[2] == 0, "calib: mod repouso");
+      /* sobrevive a gravar o slot 0 e a reiniciar */
+      { uint8_t sl = 0; cmd(SMK_CMD_SELECT, &sl, 1); }
+      ctl_init(); ctl_poll();
+      WHEEL(0, 330); WHEEL(0, 560); CHECK(usb_n == 3 && usb[2] == 127, "calib: carregada no boot");
+      /* calibração inválida (curso curto) é recusada */
+      PRESS(10); PRESS(2); ctl_control_event(SMK37_ENCODER, 0, 1); ctl_control_event(SMK37_ENCODER, 0, 1);
+      WHEEL(0, 335); ctl_control_event(SMK37_ENCODER, 0, 1);
+      ctl_view_get(&v);
+      CHECK(!strcmp(v.action, "CALIBRACAO FALHOU") && v.gval[CTL_G_CAL] == 1, "calib: curso curto recusado, mantém a anterior");
+      ctl_control_event(SMK37_ENCODER, 0, 1); PRESS(10);
+      ctl_view_get(&v);
+      CHECK(v.cal_state == 0 && !strcmp(v.action, "CALIB CANCELADA") && v.global, "calib: GLOBAL cancela e fica no menu");
+      PRESS(10); }
+#undef WHEEL
+
+    /* Boot com preset marcado BOOT no slot 3 */
+    flash[(CTL_FIRST_SECTOR + 3) * 4096 + SMK_P_FLAGS] = 0xFF;   /* não dá para setar bit sem apagar: regrava */
+    p[SMK_SLOTS_OFFSET + SMK_IDX_KNOB * SMK_SLOT_SIZE + SMK_S_PARAM] = 22;
+    p[SMK_P_FLAGS] = 1;
+    smk_preset_seal(p);
+    write_preset(3, p, 1);
+    ctl_init(); ctl_poll();
+    clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[1] == 22, "boot carrega preset BOOT");
+
+    /* Frames que não são nossos passam para o app da M-VAVE */
+    uint8_t other[] = { 0xF0, 0x7D, 'F', 'M', 2, 0, 0xF7 };
+    CHECK(ctl_sysex(other, sizeof other) == 0, "frame do workbench não é nosso");
+    CHECK(ctl_slot_reserved(7) && ctl_slot_reserved(14) && !ctl_slot_reserved(6) && !ctl_slot_reserved(15), "slots reservados");
+
+    printf(fails ? "DEVICE: %d falha(s)\n" : "DEVICE: tudo ok\n", fails);
+    return fails != 0;
+}

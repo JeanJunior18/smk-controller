@@ -1,0 +1,3 @@
+[submodule "vendor/smk37_open"]
+	path = vendor/smk37_open
+	url = https://github.com/m-vave/smk37_open

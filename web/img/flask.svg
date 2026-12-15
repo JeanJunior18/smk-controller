@@ -1,0 +1,19 @@
+<svg width="64" height="64" viewBox="96 96 320 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="asherGradient" x1="140" y1="120" x2="372" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00DFD8" />
+      <stop offset="100%" stop-color="#007CF0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Versão simplificada do logo para tamanhos pequenos: traço grosso, sem bolhas -->
+  <rect x="96" y="96" width="320" height="320" rx="64" fill="#050505"/>
+
+  <path d="M212 128 H300 M232 128 V214 L160 352 Q148 384 184 384 H328 Q364 384 352 352 L280 214 V128"
+        stroke="url(#asherGradient)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <path d="M219 270 H293 L335 350 Q342 364 326 364 H186 Q170 364 177 350 Z"
+        fill="url(#asherGradient)"/>
+
+  <path d="M256 368 V292" stroke="#050505" stroke-width="12" stroke-linecap="round"/>
+</svg>
