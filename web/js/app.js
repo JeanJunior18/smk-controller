@@ -246,8 +246,8 @@ tabs.forEach((b, i) => {
 const FIXED = {
   0: 'Toque troca o banco dos knobs. Segurado, vira SHIFT (com pad 1 a 8 troca o preset; com ARP liga o hold).',
   1: 'Troca o banco dos faders.', 2: 'Preset anterior.', 3: 'Próximo preset.', 4: 'Oitava abaixo.', 5: 'Oitava acima.',
-  10: 'Abre o menu de configurações do SMK (canal, velocity, arpejador, calibração das rodas).',
-  11: 'Reservado para o Bluetooth. Ainda sem função nesta versão.', 12: 'Sem função nesta versão.', 15: 'Troca o banco dos pads.', 16: 'Play/Stop do XPS.',
+  10: 'Abre o menu de configurações do SMK (canal, velocity, arpejador, Bluetooth ao ligar, calibração das rodas).',
+  11: 'Liga e desliga o Bluetooth MIDI. Com KNOB BANK segurado, apaga os pareamentos MIDI.', 12: 'Sem função nesta versão.', 15: 'Troca o banco dos pads.', 16: 'Play/Stop do XPS.',
   17: 'Learn de tone: aperte, depois toque um pad, e o tone atual da parte das teclas é gravado nele.',
 };
 

@@ -6,8 +6,8 @@
 #include <stdint.h>
 
 #define CTL_FW_MAJOR 0
-#define CTL_FW_MINOR 8
-#define CTL_FW_PATCH 0
+#define CTL_FW_MINOR 9
+#define CTL_FW_PATCH 2
 
 /* Setores da flash de usuário usados pelos presets (slots de projeto 7..14). */
 #define CTL_FIRST_SECTOR 7u
@@ -19,17 +19,20 @@ int ctl_active(void);                    /* 1 = modo controlador */
 int ctl_control_event(unsigned kind, unsigned id, int value);
 /* fm1_app_sysex (task de roteamento): 1 = frame nosso, enfileirado. */
 int ctl_sysex(const uint8_t *m, size_t n);
-/* fm1_app_midi_received (task de roteamento): observa Bank Select/Program Change que o XPS manda. */
-void ctl_midi_in(const uint8_t *m, size_t n);
+/* fm1_app_midi_received (task de roteamento): observa Bank Select/Program Change e clock. source = FM1_MIDI_*. */
+void ctl_midi_in(unsigned source, const uint8_t *m, size_t n);
+unsigned ctl_bt_features(void);          /* máscara FM1_BT_* desejada (0 = Bluetooth desligado) */
 uint32_t ctl_pad_color(unsigned pad);    /* smk37_pad_color quando ativo */
 uint32_t ctl_led_mask(void);             /* LEDs dos botões físicos 0..17 (bit = id) */
 int ctl_slot_reserved(unsigned project_slot); /* slots de projeto 7..14 */
 
 /* Estado mostrado na tela. version muda a cada alteração; a tela só lê. */
-#define CTL_GLOBAL_ITEMS 10
+#define CTL_GLOBAL_ITEMS 11
 enum { CTL_G_KEYCH, CTL_G_CURVE, CTL_G_VFIX, CTL_G_OCT, CTL_G_TRANSP,
-       CTL_G_ARP_MODE, CTL_G_ARP_DIV, CTL_G_ARP_OCT, CTL_G_ARP_GATE, CTL_G_CAL };
+       CTL_G_ARP_MODE, CTL_G_ARP_DIV, CTL_G_ARP_OCT, CTL_G_ARP_GATE, CTL_G_BT, CTL_G_CAL };   /* de CTL_G_BT em diante: do aparelho, não do preset */
 #define CTL_G_CURVE_FIXED 3              /* = SMK_VEL_FIXED */
+
+enum { CTL_BT_ON = 1, CTL_BT_LINK = 2, CTL_BT_MIDI = 4 };   /* LINK: aparelho conectado; MIDI: um programa abriu a porta */
 
 struct ctl_view {
     uint32_t version;
@@ -43,6 +46,7 @@ struct ctl_view {
     int8_t gval[CTL_GLOBAL_ITEMS];               /* canal (0..15), curva (0..3), vel fixa, oitava, transpose, arp... */
     uint8_t arp_on, arp_hold, arp_mode, arp_div, clock_ext;
     uint16_t bpm;                                /* do clock do XPS (ou o último medido) */
+    uint8_t bt;                                  /* CTL_BT_*: estado do Bluetooth */
     uint8_t cal_state; uint16_t wraw[2];        /* calibração das rodas: etapa e leitura crua ao vivo */
 };
 void ctl_view_get(struct ctl_view *v);

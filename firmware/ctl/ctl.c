@@ -16,10 +16,10 @@
 /* Botões físicos (ids do scanner, 0..17), conferidos no SMK-37 Pro:
  * 0 KNOB BANK, 1 FADER BANK, 2 <, 3 >, 4 OCTAVE-, 5 OCTAVE+, 6 ARP, 7 NOTE REPEAT,
  * 8 SCALE, 9 CHORD, 10 GLOBAL, 11 BT, 12 PATCH, 13 PARAM, 14 FX, 15 SEQ, 16 SEQ PLAY, 17 SEQ REC.
- * BT: fixo, reservado para o Bluetooth (ainda sem função).
+ * BT: liga/desliga o Bluetooth (só MIDI por BLE, sem áudio); SHIFT + BT esquece os pareamentos MIDI.
  * KNOB BANK: toque = banco dos knobs; segurado junto com outro controle = SHIFT. */
 enum { BTN_KNOB_BANK = 0, BTN_FADER_BANK = 1, BTN_PREV = 2, BTN_NEXT = 3, BTN_OCT_DOWN = 4,
-       BTN_OCT_UP = 5, BTN_GLOBAL = 10, BTN_PATCH = 12, BTN_SEQ = 15, BTN_SEQ_PLAY = 16, BTN_SEQ_REC = 17, BTN_COUNT = 18,
+       BTN_OCT_UP = 5, BTN_GLOBAL = 10, BTN_BT = 11, BTN_PATCH = 12, BTN_SEQ = 15, BTN_SEQ_PLAY = 16, BTN_SEQ_REC = 17, BTN_COUNT = 18,
        BTN_SHIFT = BTN_KNOB_BANK };
 enum { PRESET_FLAG_BOOT = 0x01 };
 
@@ -51,6 +51,16 @@ static uint32_t clk_done, int_last_ms, int_acc_us;
 #define WHEEL_LEARN 60u                         /* curso inicial suposto antes de aprender */
 struct wcal { uint32_t magic; uint16_t lo, mid, hi, rest, end, crc; };
 static struct wcal wcal;                        /* magic = WCAL_MAGIC quando veio da calibração */
+/* Ajustes do aparelho (não do preset), 8 bytes antes da calibração no mesmo setor. */
+#define DEVCFG_MAGIC 0x47464344u
+#define DEVCFG_OFFSET (WCAL_OFFSET - 8u)
+struct devcfg { uint32_t magic; uint8_t bt_boot, reserved; uint16_t crc; };
+static struct devcfg devcfg;                    /* magic = DEVCFG_MAGIC quando já foi gravado */
+static uint8_t cfg_dirty, cfg_save;
+
+/* Bluetooth: a task de controle aplica bt_on no ctl_poll (o SDK pode responder "ocupado"). */
+static uint8_t bt_on, bt_pending, bt_link, bt_lost;
+static uint32_t bt_checked;
 static uint16_t wraw[2], wmin[2], wmax[2], wrest[2];
 static uint8_t wseen, cal_state, cal_save;      /* cal_state: 0 nada, 1 solte as rodas, 2 mova até o fim */
 
@@ -64,12 +74,12 @@ static uint8_t pend_msb = SMK_NO_BANK, pend_lsb = SMK_NO_BANK;
 enum { XPS_DEV = 0x10, PART_BLOCK = 0x50, LEARN_TIMEOUT_MS = 800, FLASH_MS = 1000 };
 static uint8_t learn_pad_pending = 0xFF, learn_part, flash_pad = 0xFF;
 static uint32_t learn_since, flash_until, flash_color;
-static uint8_t rx_from_xps;
+static uint8_t rx_from_xps, rx_port = FM1_MIDI_USB, learn_port = FM1_MIDI_USB;
 
 /* Frame recebido (task de roteamento -> task de controle) */
 static struct { uint8_t bytes[SMK_MAX_TX]; volatile unsigned length; } rx;
 /* Resposta pendente (porta cheia) */
-static struct { uint8_t bytes[SMK_MAX_TX]; unsigned length; uint32_t since; } tx;
+static struct { uint8_t bytes[SMK_MAX_TX]; unsigned length, port; uint32_t since; } tx;
 
 /* ---------- saída ---------- */
 /* ---------- visão para a tela ---------- */
@@ -165,18 +175,21 @@ SMK_SIZE static void view_tone(const uint8_t *s, unsigned pad)
     touch();
 }
 
-SMK_SIZE static void out_usb(const uint8_t *m, size_t n, void *user)
+SMK_SIZE static void out_midi(const uint8_t *m, size_t n, void *user)
 {
     (void)user;
     observe(m, n);
     /* Fila cheia (-2): a mensagem se perde. Notas e CCs seguintes corrigem o estado. */
     (void)fm1_midi_send_port(FM1_MIDI_USB, m, n);
+    /* Bluetooth: a mesma saída. Se a fila encher, uma nota pode ficar presa lá: o ctl_poll manda All Notes Off. */
+    if (bt_on && (fm1_midi_ready_ports() & (1u << FM1_MIDI_BLE)) && fm1_midi_send_port(FM1_MIDI_BLE, m, n) == -2) bt_lost = 1;
 }
 
 SMK_SIZE static void reply(const uint8_t *f, int n)
 {
     if (n <= 0 || (size_t)n > sizeof tx.bytes) return;
-    if (fm1_midi_send_port(FM1_MIDI_USB, f, (size_t)n) == -2) {
+    if (fm1_midi_send_port(rx_port, f, (size_t)n) == -2) {          /* responde por onde o pedido veio */
+        tx.port = rx_port;
         memcpy(tx.bytes, f, (size_t)n);
         tx.length = (unsigned)n;
         tx.since = fm1_millis();
@@ -194,7 +207,7 @@ SMK_SIZE static void event(unsigned index, unsigned value)
     if (!learn) return;
     uint8_t pl[2] = { (uint8_t)(index & 0x7F), (uint8_t)(value & 0x7F) }, f[8];
     int n = smk_frame(SMK_CMD_EVENT, pl, 2, f, sizeof f);
-    if (n > 0) (void)fm1_midi_send_port(FM1_MIDI_USB, f, (size_t)n);
+    if (n > 0) (void)fm1_midi_send_port(learn_port, f, (size_t)n);
 }
 
 /* ---------- flash ---------- */
@@ -207,13 +220,28 @@ SMK_SIZE static int flash_load(unsigned slot, uint8_t *dst)
     return smk_preset_check(dst, SMK_PRESET_SIZE);
 }
 
+/* Calibração e ajustes do aparelho, no fim do setor do slot 0 (já apagado). Só grava o que existe. */
+SMK_SIZE static int device_write(void)
+{
+    if (wcal.magic == WCAL_MAGIC) {
+        struct wcal back;
+        if (fm1_flash_write(slot_offset(0) + WCAL_OFFSET, &wcal, sizeof wcal) ||
+            fm1_flash_read(slot_offset(0) + WCAL_OFFSET, &back, sizeof back) || memcmp(&back, &wcal, sizeof back)) return SMK_ERR_FLASH;
+    }
+    if (devcfg.magic == DEVCFG_MAGIC) {
+        struct devcfg back;
+        if (fm1_flash_write(slot_offset(0) + DEVCFG_OFFSET, &devcfg, sizeof devcfg) ||
+            fm1_flash_read(slot_offset(0) + DEVCFG_OFFSET, &back, sizeof back) || memcmp(&back, &devcfg, sizeof back)) return SMK_ERR_FLASH;
+    }
+    return SMK_ERR_OK;
+}
+
 SMK_SIZE static int flash_store(unsigned slot, const uint8_t *src)
 {
     static uint8_t verify[96];
     if (fm1_flash_erase(slot_offset(slot))) return SMK_ERR_FLASH;
     if (fm1_flash_write(slot_offset(slot), src, SMK_PRESET_SIZE)) return SMK_ERR_FLASH;
-    if (slot == 0 && wcal.magic == WCAL_MAGIC &&                 /* o apagar levou a calibração junto */
-        fm1_flash_write(slot_offset(0) + WCAL_OFFSET, &wcal, sizeof wcal)) return SMK_ERR_FLASH;
+    if (slot == 0 && device_write()) return SMK_ERR_FLASH;       /* o apagar levou os ajustes do aparelho junto */
     for (size_t off = 0; off < SMK_PRESET_SIZE; off += sizeof verify) {
         size_t n = SMK_PRESET_SIZE - off < sizeof verify ? SMK_PRESET_SIZE - off : sizeof verify;
         if (fm1_flash_read(slot_offset(slot) + (uint32_t)off, verify, n) || memcmp(verify, src + off, n))
@@ -224,26 +252,29 @@ SMK_SIZE static int flash_store(unsigned slot, const uint8_t *src)
 
 static uint16_t wcal_crc(const struct wcal *c) { return smk_crc16((const uint8_t *)c, offsetof(struct wcal, crc), 0xFFFF); }
 
-SMK_SIZE static void wcal_load(void)
+static uint16_t devcfg_crc(const struct devcfg *c) { return smk_crc16((const uint8_t *)c, offsetof(struct devcfg, crc), 0xFFFF); }
+_Static_assert(SMK_PRESET_SIZE <= DEVCFG_OFFSET && sizeof(struct devcfg) == 8, "ajustes do aparelho cabem depois do preset");
+
+SMK_SIZE static void device_load(void)
 {
     struct wcal c;
     if (!fm1_flash_read(slot_offset(0) + WCAL_OFFSET, &c, sizeof c) && c.magic == WCAL_MAGIC && c.crc == wcal_crc(&c) &&
         c.lo < c.mid && c.mid < c.hi && c.rest != c.end)
         wcal = c;
+    struct devcfg d;
+    if (!fm1_flash_read(slot_offset(0) + DEVCFG_OFFSET, &d, sizeof d) && d.magic == DEVCFG_MAGIC && d.crc == devcfg_crc(&d))
+        devcfg = d;
 }
 
-/* Grava a calibração: o setor é apagado inteiro, então o preset do slot 0 é regravado junto. */
-SMK_SIZE static int wcal_store(void)
+/* Grava a calibração e os ajustes do aparelho: o setor é apagado inteiro, então o preset do slot 0 é regravado junto. */
+SMK_SIZE static int device_store(void)
 {
     uint8_t *p = scratch;
     if (fm1_flash_read(slot_offset(0), p, SMK_PRESET_SIZE)) return SMK_ERR_FLASH;
     int has_preset = smk_preset_check(p, SMK_PRESET_SIZE) == SMK_ERR_OK;
     if (fm1_flash_erase(slot_offset(0))) return SMK_ERR_FLASH;
     if (has_preset && fm1_flash_write(slot_offset(0), p, SMK_PRESET_SIZE)) return SMK_ERR_FLASH;
-    if (fm1_flash_write(slot_offset(0) + WCAL_OFFSET, &wcal, sizeof wcal)) return SMK_ERR_FLASH;
-    struct wcal back;
-    if (fm1_flash_read(slot_offset(0) + WCAL_OFFSET, &back, sizeof back) || memcmp(&back, &wcal, sizeof back)) return SMK_ERR_FLASH;
-    return SMK_ERR_OK;
+    return device_write();
 }
 
 static unsigned scale(unsigned num, unsigned den, unsigned top)
@@ -328,7 +359,7 @@ SMK_SIZE static void activate(const uint8_t *preset, unsigned slot)
 /* Boot: primeiro preset marcado BOOT; senão o slot 0; senão o padrão embutido. */
 SMK_SIZE static void boot_load(void)
 {
-    wcal_load();
+    device_load();
     uint8_t *tmp = scratch;
     int first_valid = -1;
     for (unsigned s = 0; s < SMK_PRESET_SLOTS; ++s) {
@@ -420,6 +451,7 @@ SMK_SIZE static void handle(uint8_t cmd, const uint8_t *pl, size_t n)
     }
     case SMK_CMD_LEARN:
         learn = n && pl[0];
+        learn_port = rx_port;
         ack(cmd, SMK_ERR_OK);
         return;
     default:
@@ -526,7 +558,7 @@ SMK_SIZE static void learn_request(unsigned id)
     rq[15] = (uint8_t)((128 - sum % 128) % 128);
     learn_pad_pending = (uint8_t)id;
     learn_since = fm1_millis();
-    out_usb(rq, sizeof rq, 0);
+    (void)fm1_midi_send_port(FM1_MIDI_USB, rq, sizeof rq);      /* só interessa ao XPS */
 }
 
 SMK_SIZE static int is_part_reply(const uint8_t *f, size_t n)
@@ -556,9 +588,9 @@ SMK_SIZE static void learn_finish(const uint8_t *f)
 /* ---------- menu GLOBAL: campos do cabeçalho do preset ativo ---------- */
 _Static_assert(CTL_G_CURVE_FIXED == SMK_VEL_FIXED, "curva FIXA");
 static const uint8_t g_off[CTL_GLOBAL_ITEMS] = { SMK_P_KEY_CH, SMK_P_VEL_CURVE, SMK_P_VEL_FIXED, SMK_P_OCTAVE, SMK_P_TRANSPOSE,
-                                                SMK_P_ARP_MODE, SMK_P_ARP_DIV, SMK_P_ARP_OCT, SMK_P_ARP_GATE, 0 };
-static const int8_t g_min[CTL_GLOBAL_ITEMS] = { 0, SMK_VEL_LINEAR, 1, -3, -12, 0, 0, 1, 10, 0 };
-static const int8_t g_max[CTL_GLOBAL_ITEMS] = { 15, SMK_VEL_FIXED, 127, 3, 12, CTL_ARP_MODES - 1, CTL_ARP_DIVS - 1, 4, 100, 1 };
+                                                SMK_P_ARP_MODE, SMK_P_ARP_DIV, SMK_P_ARP_OCT, SMK_P_ARP_GATE, 0, 0 };
+static const int8_t g_min[CTL_GLOBAL_ITEMS] = { 0, SMK_VEL_LINEAR, 1, -3, -12, 0, 0, 1, 10, 0, 0 };
+static const int8_t g_max[CTL_GLOBAL_ITEMS] = { 15, SMK_VEL_FIXED, 127, 3, 12, CTL_ARP_MODES - 1, CTL_ARP_DIVS - 1, 4, 100, 1, 1 };
 
 /* Valor mostrado no menu a partir do byte do preset (e o contrário em global_edit). */
 static int global_get(unsigned i)
@@ -572,6 +604,7 @@ static int global_get(unsigned i)
     case CTL_G_ARP_MODE: return arp.mode;
     case CTL_G_ARP_DIV: return arp.div;
     case CTL_G_ARP_OCT: return arp.octaves;
+    case CTL_G_BT: return devcfg.magic == DEVCFG_MAGIC && devcfg.bt_boot;
     case CTL_G_CAL: return wcal.magic == WCAL_MAGIC;            /* 1 = rodas calibradas */
     default: return arp.gate;
     }
@@ -586,6 +619,13 @@ SMK_SIZE static void global_edit(int delta)
     if (v < g_min[global_sel]) v = g_min[global_sel];
     if (v > g_max[global_sel]) v = g_max[global_sel];
     if (v == global_get(global_sel)) return;
+    if (global_sel == CTL_G_BT) {                             /* só muda o que acontece ao ligar; o botão BT muda o agora */
+        devcfg = (struct devcfg){ DEVCFG_MAGIC, (uint8_t)v, 0, 0 };
+        devcfg.crc = devcfg_crc(&devcfg);
+        cfg_dirty = 1;
+        touch();
+        return;
+    }
     int raw = v;
     if (global_sel == CTL_G_ARP_DIV) raw = (v + 3) % CTL_ARP_DIVS;   /* byte 0 = 1/16 */
     else if (global_sel == CTL_G_ARP_OCT) raw = v - 1;
@@ -600,7 +640,9 @@ SMK_SIZE static void global_toggle(void)
 {
     if (cal_state) { cal_state = 0; action("CALIB CANCELADA", -1); touch(); return; }   /* fica no menu */
     global_open = !global_open;
+    if (!global_open && cfg_dirty) { cfg_dirty = 0; cfg_save = 1; }
     if (global_open) { global_sel = 0; action("CONFIGURACOES", -1); }
+    else if (!global_dirty && cfg_save) action("SALVANDO", -1);
     else if (!global_dirty) action("CONFIG SEM MUDANCA", -1);
     else if (current < SMK_PRESET_SLOTS) global_save = 1;
     else action("VALE ATE DESLIGAR", -1);       /* padrão embutido: não tem slot na flash */
@@ -611,8 +653,8 @@ SMK_SIZE void ctl_init(void)
 {
     default_preset(active);
     smk_preset_seal(active);
-    ctl_map_init(&map, active, out_usb, 0);
-    ctl_arp_init(&arp, out_usb, 0);
+    ctl_map_init(&map, active, out_midi, 0);
+    ctl_arp_init(&arp, out_midi, 0);
     arp_load();
     memset(arp_key_note, 0xFF, sizeof arp_key_note);
     current = 0x7F;
@@ -643,18 +685,62 @@ SMK_SIZE static void arp_run(uint32_t now)
     ctl_arp_service(&arp, now, tick_ms);
 }
 
+unsigned ctl_bt_features(void) { return bt_on ? FM1_BT_MIDI : 0; }
+
+/* Aplica liga/desliga, acompanha a conexão e solta notas presas do lado Bluetooth. */
+SMK_SIZE static void bt_run(uint32_t now)
+{
+    if (bt_pending && fm1_bluetooth_configure(ctl_bt_features()) != -2) bt_pending = 0;
+    if (bt_lost) {
+        uint8_t off[3] = { (uint8_t)(0xB0 | ctl_map_key_ch(&map)), 123, 0 };
+        if (!bt_on || fm1_midi_send_port(FM1_MIDI_BLE, off, 3) != -2) bt_lost = 0;
+    }
+    if (now - bt_checked < 250u) return;
+    bt_checked = now;
+    uint8_t link = 0;
+    if (bt_on) {
+        struct fm1_ble_status ble = { 0 };
+        fm1_ble_get_status(&ble);
+        link = ble.state == FM1_BLE_READY ? CTL_BT_LINK | CTL_BT_MIDI : ble.state == FM1_BLE_CONNECTED ? CTL_BT_LINK : 0;
+    }
+    if (link == bt_link) return;
+    bt_link = link;
+    if (bt_on) action(link & CTL_BT_MIDI ? "BT MIDI PRONTO" : link ? "BT CONECTADO" : "BT DESCONECTADO", -1);
+    touch();
+}
+
+SMK_SIZE static void bt_button(void)
+{
+    if (buttons & (1u << BTN_SHIFT)) {
+        if (!bt_on) action("LIGUE O BT ANTES", -1);
+        else action(fm1_ble_forget_bonds() ? "BT OCUPADO" : "PAREAMENTO APAGADO", -1);
+        return;
+    }
+    bt_on = !bt_on;
+    bt_pending = 1;
+    action(bt_on ? "BLUETOOTH ON" : "BLUETOOTH OFF", -1);
+}
+
 SMK_SIZE void ctl_poll(void)
 {
     uint32_t now = fm1_millis();
     if (boot_pending) {
         boot_pending = 0;
         boot_load();
-        if (enabled) (void)fm1_bluetooth_configure(0);
+        bt_on = devcfg.magic == DEVCFG_MAGIC && devcfg.bt_boot;
+        bt_pending = 1;
     }
+    bt_run(now);
     arp_run(now);
     if (cal_save) {
         cal_save = 0;
-        action(wcal_store() == SMK_ERR_OK ? "RODAS CALIBRADAS" : "ERRO AO SALVAR", -1);
+        action(device_store() == SMK_ERR_OK ? "RODAS CALIBRADAS" : "ERRO AO SALVAR", -1);
+    }
+    if (cfg_save) {
+        cfg_save = 0;
+        int err = device_store();
+        if (err) action("ERRO AO SALVAR", -1);
+        else if (!global_dirty) action("CONFIG SALVA", -1);      /* senão quem avisa é a gravação do preset */
     }
     if (global_save) {
         global_save = 0;
@@ -664,7 +750,7 @@ SMK_SIZE void ctl_poll(void)
     }
     if (learn_pad_pending != 0xFF && !rx.length && now - learn_since > LEARN_TIMEOUT_MS) learn_finish(0);
     if (tx.length) {
-        int r = fm1_midi_send_port(FM1_MIDI_USB, tx.bytes, tx.length);
+        int r = fm1_midi_send_port(tx.port, tx.bytes, tx.length);
         if (r != -2 || now - tx.since > 2000u) tx.length = 0;
         else return;
     }
@@ -780,6 +866,7 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
         }
         switch (id) {
         case BTN_GLOBAL:     global_toggle(); break;
+        case BTN_BT:         bt_button(); break;
         case BTN_FADER_BANK: toggle_bank(CTL_BANK_FADER); break;
         case BTN_SEQ:        toggle_bank(CTL_BANK_PAD); break;
         case BTN_PREV:       step_preset(-1); break;
@@ -798,7 +885,7 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
             break;
         case BTN_SEQ_PLAY: {
             uint8_t rt = playing ? 0xFC : 0xFA;                  /* Stop / Start */
-            out_usb(&rt, 1, 0);
+            out_midi(&rt, 1, 0);
             playing = !playing;
             break;
         }
@@ -818,6 +905,7 @@ SMK_SIZE int ctl_sysex(const uint8_t *m, size_t n)
         return 0;
     if (rx.length || n > sizeof rx.bytes) return 1;   /* ocupado: o site reenvia no timeout */
     rx_from_xps = (uint8_t)xps;
+    rx_port = (uint8_t)fm1_midi_input_source();
     memcpy(rx.bytes, m, n);
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
     rx.length = (unsigned)n;
@@ -873,14 +961,19 @@ SMK_SIZE uint32_t ctl_led_mask(void)
            (ctl_map_bank(&map, CTL_BANK_PAD) ? 1u << BTN_SEQ : 0) |
            (o < 0 ? 1u << BTN_OCT_DOWN : 0) | (o > 0 ? 1u << BTN_OCT_UP : 0) |
            (playing ? 1u << BTN_SEQ_PLAY : 0) | (learn_armed ? 1u << BTN_SEQ_REC : 0) |
-           (global_open ? 1u << BTN_GLOBAL : 0) | (arp.on ? 1u << BTN_ARP : 0) | button_leds();
+           (global_open ? 1u << BTN_GLOBAL : 0) | (arp.on ? 1u << BTN_ARP : 0) | button_leds() |
+           (bt_on && (bt_link || (fm1_millis() / 400u & 1u)) ? 1u << BTN_BT : 0);   /* pisca esperando conexão */
 }
 int ctl_slot_reserved(unsigned s) { return s >= CTL_FIRST_SECTOR && s < CTL_FIRST_SECTOR + SMK_PRESET_SLOTS; }
 
-SMK_SIZE void ctl_midi_in(const uint8_t *m, size_t n)
+SMK_SIZE void ctl_midi_in(unsigned source, const uint8_t *m, size_t n)
 {
+    static uint32_t usb_clock;                   /* o clock do XPS (USB) tem prioridade sobre o do Bluetooth */
+    static uint8_t usb_clock_seen;
     if (m && n && m[0] == 0xF8) {               /* task de roteamento: só conta e mede; o arp roda no ctl_poll */
         uint32_t now = fm1_millis(), dt = now - clk_last_ms;
+        if (source == FM1_MIDI_USB) { usb_clock = now; usb_clock_seen = 1; }
+        else if (usb_clock_seen && now - usb_clock < 2000u) return;
         if (clk_seen && dt >= 5u && dt <= 125u)   /* 20..500 BPM; média móvel do intervalo */
             clk_tick_us = (clk_tick_us * 7u + dt * 1000u) / 8u;
         clk_last_ms = now; clk_seen = 1;
@@ -888,7 +981,7 @@ SMK_SIZE void ctl_midi_in(const uint8_t *m, size_t n)
         fm1_control_request();
         return;
     }
-    if (!m || n < 2) return;
+    if (!m || n < 2 || source != FM1_MIDI_USB) return;
     uint8_t st = m[0] & 0xF0;
     if (st == 0xB0 && n >= 3) {
         if (m[1] == 0) pend_msb = m[2];
@@ -907,6 +1000,7 @@ SMK_SIZE void ctl_view_get(struct ctl_view *v)
     v->pad_bank = (uint8_t)ctl_map_bank(&map, CTL_BANK_PAD);
     v->octave = map.oct_shift;
     v->learn = learn_armed;
+    v->bt = (uint8_t)(bt_on ? CTL_BT_ON | bt_link : 0);
     v->global = global_open;
     v->cal_state = cal_state; v->wraw[0] = wraw[0]; v->wraw[1] = wraw[1];
     v->arp_on = arp.on; v->arp_hold = arp.hold; v->arp_mode = arp.mode; v->arp_div = arp.div;

@@ -69,7 +69,7 @@ def build():
         for bank, pad in t["pads"]:      # o mesmo timbre pode estar em mais de um pad; lista vazia = só sugestão
             put("PAD", (bank - 1) * 16 + pad - 1, program(CH7, t["msb"], t["lsb"], t["pc"], tuple(t["color"]), t["name"]))
 
-    # Botões livres. ARP fica vazio (= arpejador); o BT é fixo, reservado para o Bluetooth.
+    # Botões livres. ARP fica vazio (= arpejador); o BT é fixo (Bluetooth).
     panic = [TOKEN["STATUS_CH"], 0xB0, 64, 0, TOKEN["STATUS_CH"], 0xB0, 123, 0]
     b = empty_slot()
     b.update(kind=KIND["TEMPLATE"], mode=MODE["TRIGGER"], ch=CH7, max=127,

@@ -71,6 +71,7 @@ static void ctl_global_value(char *t, unsigned i, int v)
     else if (i == CTL_G_ARP_MODE) memcpy(t, modes[v < 5 ? v : 0], 8);
     else if (i == CTL_G_ARP_DIV) memcpy(t, ctl_arp_divs[v < 6 ? v : 3], 6);
     else if (i == CTL_G_ARP_GATE) { ctl_itoa(t, (uint8_t)v, 0); strcat(t, "%"); }
+    else if (i == CTL_G_BT) strcpy(t, v ? "ON" : "OFF");
     else if (i == CTL_G_CAL) strcpy(t, v ? "OK" : "AUTO");
     else ctl_itoa(t, v, i == CTL_G_OCT || i == CTL_G_TRANSP);
 }
@@ -79,7 +80,7 @@ static void ctl_global_value(char *t, unsigned i, int v)
 static void ctl_global_menu(const struct ctl_view *v)
 {
     static const char labels[CTL_GLOBAL_ITEMS][13] = { "CANAL TECLAS", "VELOCITY", "VEL FIXA", "OITAVA BASE", "TRANSPOSE",
-                                                        "ARP MODO", "ARP NOTA", "ARP OITAVAS", "ARP GATE", "CALIB RODAS" };
+                                                        "ARP MODO", "ARP NOTA", "ARP OITAVAS", "ARP GATE", "BT AO LIGAR", "CALIB RODAS" };
     char t[24];
     paint_fill(0, 58, 240, 118, BACK);
     if (v->cal_state) {                     /* calibração das rodas: instruções e leitura ao vivo */
@@ -98,7 +99,7 @@ static void ctl_global_menu(const struct ctl_view *v)
         return;
     }
     text(6, 62, "CONFIGURACOES", 1, ACCENT, BACK);
-    ctl_text_right(234, 62, v->gsaved ? "SALVA AO SAIR" : "SO ATE DESLIGAR", 1, DIM, BACK);
+    ctl_text_right(234, 62, v->gsaved || v->gsel >= CTL_G_BT ? "SALVA AO SAIR" : "SO ATE DESLIGAR", 1, DIM, BACK);
     /* 5 linhas visíveis; a lista rola com a seleção */
     unsigned first = v->gsel < 5 ? 0 : v->gsel - 4u;
     for (unsigned i = first; i < CTL_GLOBAL_ITEMS && i < first + 5; ++i) {
@@ -207,6 +208,8 @@ void ctl_screen_page(void)
             text(6, 212, v->sustain ? "SUSTAIN ON" : "SUSTAIN OFF", 1, v->sustain ? GREEN : DIM, BACK);
             text(120, 212, v->porta ? "PORTA ON" : "PORTA OFF", 1, v->porta ? GREEN : DIM, BACK);
             if (v->learn) text(6, 226, "SEQ REC: TOQUE UM PAD", 1, AMBER, BACK);
+            else text(6, 226, !v->bt ? "BT MIDI OFF" : v->bt & CTL_BT_MIDI ? "BT MIDI PRONTO" : v->bt & CTL_BT_LINK ? "BT CONECTADO - ABRA A PORTA MIDI" : "BT MIDI AGUARDANDO", 1,
+                      !v->bt ? DIM : v->bt & CTL_BT_MIDI ? GREEN : AMBER, BACK);
         }
     }
 }
@@ -242,7 +245,7 @@ void ctl_screen_run(void)
         if (strcmp(v.action, ctl_cur.action) || v.value != ctl_cur.value) m |= 8;
         if (v.knob_bank != ctl_cur.knob_bank || v.fader_bank != ctl_cur.fader_bank || v.pad_bank != ctl_cur.pad_bank ||
             v.octave != ctl_cur.octave || v.sustain != ctl_cur.sustain || v.porta != ctl_cur.porta ||
-            v.learn != ctl_cur.learn || v.bpm != ctl_cur.bpm || v.clock_ext != ctl_cur.clock_ext ||
+            v.learn != ctl_cur.learn || v.bt != ctl_cur.bt || v.bpm != ctl_cur.bpm || v.clock_ext != ctl_cur.clock_ext ||
             v.arp_on != ctl_cur.arp_on || v.arp_hold != ctl_cur.arp_hold || v.arp_div != ctl_cur.arp_div ||
             v.arp_mode != ctl_cur.arp_mode) m |= 16;
         if (v.global != ctl_cur.global) m |= 4 | 8 | 16;

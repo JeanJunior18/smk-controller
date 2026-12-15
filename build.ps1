@@ -82,14 +82,16 @@ $2
 # LEDs de botão: no modo controlador o groovebox não acende nenhum
 Patch 'app\board\panel.c' '(void fm1_led_set\(unsigned key,int on\)\r?\n\{)' '$1if(ctl_active())return;'
 
+# Entrada: só o ctl observa; o sintetizador interno não recebe nada.
 # Saída MIDI do groovebox (sequenciador, ARP, clock, thru) bloqueada no modo controlador
 Include 'app\midi_router.c' 'ctl/ctl.h'
-Patch 'app\midi_router.c' '(void fm1_app_midi_received\(unsigned source, const uint8_t \*m, size_t n\)\r?\n\{)' '$1    ctl_midi_in(m, n);'
+Patch 'app\midi_router.c' '(void fm1_app_midi_received\(unsigned source, const uint8_t \*m, size_t n\)\r?\n\{)' '$1    ctl_midi_in(source, m, n); if (ctl_active()) return;'
 Patch 'app\midi_router.c' '(static void deliver\(unsigned port, unsigned owner, const uint8_t \*m\)\r?\n\{)' '$1    if (ctl_active()) return;'
 
-# Bluetooth desligado no modo controlador; slots de projeto 7..14 reservados
+# Bluetooth: no modo controlador quem decide é o botão BT (ctl), sempre no papel DEVICE; slots de projeto 7..14 reservados
 Include 'app\project.c' 'ctl/ctl.h'
-Patch 'app\project.c' 'unsigned features = flags & GROOVE_RADIO_ON \? flags >> 1 : 0;' 'unsigned features = ctl_active() ? 0 : (flags & GROOVE_RADIO_ON ? flags >> 1 : 0);'
+Patch 'app\project.c' 'unsigned features = flags & GROOVE_RADIO_ON \? flags >> 1 : 0;' 'unsigned features = ctl_active() ? ctl_bt_features() : (flags & GROOVE_RADIO_ON ? flags >> 1 : 0);'
+Patch 'app\project.c' 'fm1_ble_set_role\(settings\.role\)' 'fm1_ble_set_role(ctl_active() ? FM1_BLE_PERIPHERAL : settings.role)'
 foreach ($fn in 'int groove_project_info\(unsigned slot, char name\[13\]\)', 'int groove_project_save_slot\(unsigned slot\)', 'int groove_project_load_slot\(unsigned slot\)') {
     Patch 'app\project.c' ('(' + $fn + '\r?\n\{)') '$1    if (ctl_slot_reserved(slot)) return GROOVE_PROJECT_INVALID;'
 }

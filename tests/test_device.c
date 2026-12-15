@@ -14,8 +14,21 @@ static int bt_calls, bt_last = -1, panics, usb_full;
 static int fails;
 #define CHECK(c, msg) do { if (!(c)) { ++fails; printf("FALHA %s (linha %d)\n", msg, __LINE__); } } while (0)
 
+static uint8_t ble[4096];
+static size_t ble_n;
+static int ble_full, bt_busy, forgets;
+static unsigned ble_link, in_port = FM1_MIDI_USB;
+unsigned fm1_midi_ready_ports(void) { return 1u << FM1_MIDI_USB | (ble_link == 1 ? 1u << FM1_MIDI_BLE : 0); }
+unsigned fm1_midi_input_source(void) { return in_port; }
+void fm1_ble_get_status(struct fm1_ble_status *s) { s->state = ble_link == 2 ? FM1_BLE_CONNECTED : ble_link ? FM1_BLE_READY : FM1_BLE_ADVERTISING; }
+int fm1_ble_forget_bonds(void) { ++forgets; return 0; }
 int fm1_midi_send_port(unsigned port, const uint8_t *m, size_t n)
 {
+    if (port == FM1_MIDI_BLE) {
+        if (ble_full) { --ble_full; return -2; }
+        memcpy(ble + ble_n, m, n); ble_n += n;
+        return 0;
+    }
     if (port != FM1_MIDI_USB) { ++fails; printf("FALHA porta %u\n", port); }
     if (n > SMK_MAX_TX) { ++fails; printf("FALHA mensagem de %zu bytes\n", n); }
     if (usb_full) { --usb_full; return -2; }
@@ -24,7 +37,7 @@ int fm1_midi_send_port(unsigned port, const uint8_t *m, size_t n)
 }
 uint32_t fm1_millis(void) { return now_ms; }
 void fm1_control_request(void) {}
-int fm1_bluetooth_configure(unsigned f) { ++bt_calls; bt_last = (int)f; return 0; }
+int fm1_bluetooth_configure(unsigned f) { if (bt_busy) { --bt_busy; return -2; } ++bt_calls; bt_last = (int)f; return 0; }
 int fm1_flash_read(uint32_t o, void *d, size_t n) { memcpy(d, flash + o, n); return 0; }
 int fm1_flash_write(uint32_t o, const void *d, size_t n)
 {
@@ -40,7 +53,7 @@ void smk37_controls_panic(void) { ++panics; }
 static int leds_lit = 0x3FFF;
 void fm1_led_set(unsigned k, int on) { if (on) leds_lit |= 1 << k; else leds_lit &= ~(1 << k); }
 
-static void clear(void) { usb_n = usb_msgs = 0; }
+static void clear(void) { usb_n = usb_msgs = ble_n = 0; }
 static void send_frame(const uint8_t *f, size_t n) { CHECK(ctl_sysex(f, n) == 1, "sysex aceito"); ctl_poll(); }
 static void cmd(uint8_t c, const uint8_t *pl, size_t n)
 {
@@ -240,9 +253,9 @@ int main(void)
     clear(); PRESS(13);
     CHECK(usb[2] == 0 && !(ctl_led_mask() & (1u << 13)), "PARAM desliga e apaga");
     clear(); ctl_control_event(SMK37_BUTTON, 11, 1);
-    CHECK(!(ctl_led_mask() & (1u << 11)), "LED BT apagado");
     ctl_control_event(SMK37_BUTTON, 11, 0);
-    CHECK(usb_n == 0 && !(ctl_led_mask() & (1u << 11)), "BT é fixo: não manda MIDI, mesmo com o slot antigo preenchido");
+    CHECK(usb_n == 0, "BT é fixo: não manda MIDI, mesmo com o slot antigo preenchido");
+    PRESS(11); ctl_poll();   /* desliga de novo */
     ctl_control_event(SMK37_BUTTON, 9, 1);
     CHECK(usb_n == 6 && usb[1] == 64 && usb[4] == 123 && (ctl_led_mask() & (1u << 9)), "CHORD = pânico, LED aceso enquanto apertado");
     ctl_control_event(SMK37_BUTTON, 9, 0);
@@ -289,7 +302,7 @@ int main(void)
 
     /* Sem resposta, mas o XPS tinha anunciado um PC: usa o anunciado */
     { uint8_t b0[] = { 0xB6, 0, 87 }, b1[] = { 0xB6, 32, 64 }, pc[] = { 0xC6, 5 };
-      ctl_midi_in(b0, 3); ctl_midi_in(b1, 3); ctl_midi_in(pc, 2); }
+      ctl_midi_in(FM1_MIDI_USB, b0, 3); ctl_midi_in(FM1_MIDI_USB, b1, 3); ctl_midi_in(FM1_MIDI_USB, pc, 2); }
     PRESS(17);
     ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0);
     now_ms += 900; ctl_poll();
@@ -377,7 +390,7 @@ int main(void)
 
     /* Arpejador (slot 1: canal das teclas 5, velocity fixa 60, oitava 0). Clock do XPS: 6 pulsos = 1/16 */
     { static const uint8_t f8 = 0xF8;
-#define CLOCK(k) do { for (int c_ = 0; c_ < (k); ++c_) { now_ms += 21; ctl_midi_in(&f8, 1); } ctl_poll(); } while (0)
+#define CLOCK(k) do { for (int c_ = 0; c_ < (k); ++c_) { now_ms += 21; ctl_midi_in(FM1_MIDI_USB, &f8, 1); } ctl_poll(); } while (0)
       CLOCK(4);
       PRESS(6);
       CHECK((ctl_led_mask() & (1u << 6)) && !strcmp((ctl_view_get(&v), v.action), "ARP ON") && v.arp_on, "arp: liga no ARP");
@@ -493,6 +506,58 @@ int main(void)
       CHECK(v.cal_state == 0 && !strcmp(v.action, "CALIB CANCELADA") && v.global, "calib: GLOBAL cancela e fica no menu");
       PRESS(10); }
 #undef WHEEL
+
+    /* ---- Bluetooth ---- */
+    { struct ctl_view b;
+      uint8_t s0[SMK_PRESET_SIZE]; memcpy(s0, flash + CTL_FIRST_SECTOR * 4096, sizeof s0);
+      ctl_view_get(&b);
+      CHECK(b.bt == 0 && bt_last == 0 && ctl_bt_features() == 0, "bt: desligado por padrão");
+      bt_busy = 2; PRESS(11); ctl_poll();
+      CHECK(bt_last == 0, "bt: rádio ocupado, ainda não aplicou");
+      ctl_poll(); ctl_poll();
+      CHECK(bt_last == FM1_BT_MIDI && ctl_bt_features() == FM1_BT_MIDI, "bt: tenta de novo e liga só o MIDI");
+      { int on = 0, off = 0; for (int i = 0; i < 10; ++i) { now_ms += 200; if (ctl_led_mask() & (1u << 11)) ++on; else ++off; }
+        CHECK(on && off, "bt: LED pisca esperando"); }
+      clear(); ctl_control_event(SMK37_KEY, 0, 100); ctl_control_event(SMK37_KEY, 0, 0);
+      CHECK(usb_n == 6 && ble_n == 0, "bt: sem conexão só sai na USB");
+      ble_link = 2; now_ms += 300; ctl_poll(); ctl_view_get(&b);
+      CHECK(b.bt == (CTL_BT_ON | CTL_BT_LINK) && !strcmp(b.action, "BT CONECTADO"), "bt: conectado, porta MIDI ainda fechada");
+      { int off = 0; for (int i = 0; i < 10; ++i) { now_ms += 200; off += !(ctl_led_mask() & (1u << 11)); } CHECK(!off, "bt: LED fixo assim que conecta"); }
+      ble_link = 1; now_ms += 300; ctl_poll(); ctl_view_get(&b);
+      CHECK(b.bt == (CTL_BT_ON | CTL_BT_LINK | CTL_BT_MIDI) && !strcmp(b.action, "BT MIDI PRONTO"), "bt: conexão na tela");
+      { int off = 0; for (int i = 0; i < 10; ++i) { now_ms += 200; off += !(ctl_led_mask() & (1u << 11)); } CHECK(!off, "bt: LED fixo conectado"); }
+      clear(); ctl_control_event(SMK37_KEY, 0, 100); ctl_control_event(SMK37_KEY, 0, 0);
+      CHECK(usb_n == 6 && ble_n == 6 && !memcmp(usb, ble, 6), "bt: mesma saída na USB e no Bluetooth");
+      clear(); ctl_control_event(SMK37_KEY, 0, 100); ble_full = 1; ctl_control_event(SMK37_KEY, 0, 0); ctl_poll();
+      CHECK(usb_n == 6 && ble_n == 6 && (ble[3] & 0xF0) == 0xB0 && ble[4] == 123, "bt: note off perdido vira All Notes Off");
+      clear(); in_port = FM1_MIDI_BLE; cmd(SMK_CMD_IDENTIFY, 0, 0); in_port = FM1_MIDI_USB;
+      CHECK(usb_n == 0 && ble_n == 13, "bt: responde por onde o pedido veio");
+      { static const uint8_t f8 = 0xF8; uint16_t bpm;
+        for (int i = 0; i < 60; ++i) { now_ms += 20; ctl_midi_in(FM1_MIDI_USB, &f8, 1); }
+        ctl_view_get(&b); bpm = b.bpm;
+        for (int i = 0; i < 20; ++i) { now_ms += 8; ctl_midi_in(FM1_MIDI_BLE, &f8, 1); }
+        ctl_view_get(&b); CHECK(b.bpm == bpm, "bt: clock do XPS tem prioridade"); }
+      ctl_control_event(SMK37_BUTTON, 0, 1); PRESS(11); ctl_control_event(SMK37_BUTTON, 0, 0); ctl_poll();
+      CHECK(forgets == 1 && ctl_bt_features() == FM1_BT_MIDI, "bt: SHIFT+BT apaga pareamentos sem desligar");
+      ble_link = 0; now_ms += 300; ctl_poll(); ctl_view_get(&b);
+      CHECK(b.bt == CTL_BT_ON && !strcmp(b.action, "BT DESCONECTADO"), "bt: desconexão na tela");
+      PRESS(11); ctl_poll(); now_ms += 300; ctl_poll(); ctl_view_get(&b);
+      CHECK(bt_last == 0 && b.bt == 0 && !(ctl_led_mask() & (1u << 11)) && !strcmp(b.action, "BLUETOOTH OFF"), "bt: desliga");
+      /* menu: BT AO LIGAR é o penúltimo item */
+      PRESS(10); PRESS(2); PRESS(2); ctl_view_get(&b);
+      CHECK(b.gsel == CTL_G_BT && b.gval[CTL_G_BT] == 0, "bt: item no menu, OFF");
+      ctl_control_event(SMK37_ENCODER, 0, 1); PRESS(10); ctl_poll(); ctl_view_get(&b);
+      CHECK(!strcmp(b.action, "CONFIG SALVA") && b.gval[CTL_G_BT] == 1 && bt_last == 0, "bt: salva sem ligar agora");
+      CHECK(!memcmp(s0, flash + CTL_FIRST_SECTOR * 4096, sizeof s0), "bt: preset do slot 0 intacto");
+      ctl_init(); ctl_poll(); ctl_view_get(&b);
+      CHECK(bt_last == FM1_BT_MIDI && b.gval[CTL_G_BT] == 1 && b.gval[CTL_G_CAL] == 1, "bt: liga no boot; calibração preservada");
+      memcpy(p, smk_default_preset, sizeof p); p[SMK_P_FLAGS] = 0; smk_preset_seal(p);
+      write_preset(0, p, 1); ctl_init(); ctl_poll(); ctl_view_get(&b);
+      CHECK(bt_last == FM1_BT_MIDI && b.gval[CTL_G_CAL] == 1, "bt: ajuste sobrevive a gravar o slot 0");
+      PRESS(10); PRESS(2); PRESS(2); ctl_control_event(SMK37_ENCODER, 0, -1); PRESS(10); ctl_poll();
+      ctl_init(); ctl_poll();
+      CHECK(bt_last == 0, "bt: OFF no menu, boot desligado");
+    }
 
     /* Boot com preset marcado BOOT no slot 3 */
     flash[(CTL_FIRST_SECTOR + 3) * 4096 + SMK_P_FLAGS] = 0xFF;   /* não dá para setar bit sem apagar: regrava */

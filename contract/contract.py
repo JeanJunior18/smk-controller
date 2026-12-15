@@ -90,7 +90,7 @@ CONTROLS = [
     ("BUTTON", 7),         # botões livres, na ordem de BUTTON_IDS
 ]
 # Botões físicos que viram slots configuráveis (GLOBAL=10 fica reservado para o menu de configurações).
-# O BT (11) é fixo, reservado para o Bluetooth. O slot que era dele continua no layout, sem botão
+# O BT (11) é fixo: liga e desliga o Bluetooth. O slot que era dele continua no layout, sem botão
 # (BUTTON_NONE), para os presets já gravados seguirem válidos no schema 2.
 BUTTON_NONE = 0xFF
 BUTTON_IDS = [6, 7, 8, 9, BUTTON_NONE, 13, 14]   # ARP, NOTE REPEAT, SCALE, CHORD, (reservado), PARAM, FX
