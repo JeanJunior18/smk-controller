@@ -80,17 +80,27 @@ int main(void)
     CHECK(bt_last == 0, "bluetooth desligado no boot");
     CHECK(ctl_led_mask() == 0, "LEDs de botão apagados no boot");
 
-    /* Sem preset na flash: preset mínimo (teclas no canal 1, knobs desligados) */
+    /* Sem preset na flash: padrão embutido, igual byte a byte ao gerado pelo contrato */
+    { static uint8_t ram[SMK_PRESET_SIZE]; struct ctl_view dv;
+      for (unsigned c = 0; c < SMK_N_CHUNKS; ++c) {
+          uint8_t pl[2] = { 0x7F, (uint8_t)c }, rc, sl, ch; const uint8_t *rp; size_t rn;
+          clear(); cmd(SMK_CMD_READ, pl, 2);
+          usb[5] = 0;   /* 0x7F (ativo) só existe para ler; smk_chunk_apply quer um slot da flash */
+          CHECK(smk_frame_parse(usb, usb_n, &rc, &rp, &rn) == 0 && smk_chunk_apply(rp, rn, ram, &sl, &ch) == SMK_ERR_OK, "READ do padrão");
+      }
+      CHECK(!memcmp(ram, smk_default_preset, sizeof ram), "padrão embutido = contrato");
+      ctl_view_get(&dv);
+      CHECK(dv.slot == 0x7F && !strcmp(dv.preset, "XPS-10X v6"), "tela: padrão embutido"); }
     clear();
     ctl_control_event(SMK37_ENCODER, 0, 5);
-    CHECK(usb_n == 0, "knob desligado no preset mínimo");
-    ctl_control_event(SMK37_KEY, 0, 100);
-    CHECK(usb_n == 3 && usb[0] == 0x90 && usb[1] == 48, "tecla no canal 1");
+    CHECK(usb_n == 3 && usb[0] == 0xB6 && usb[1] == 74 && usb[2] == 69, "K1 = cutoff da parte 7 no padrão");
+    clear(); ctl_control_event(SMK37_KEY, 0, 100);
+    CHECK(usb_n == 3 && usb[0] == 0x96 && usb[1] == 48, "tecla no canal 7");
     ctl_control_event(SMK37_KEY, 0, 0);
     ctl_control_event(SMK37_PEDAL, 0, 0);
     CHECK(usb_n == 6, "pedal solto repetido não manda nada");
     ctl_control_event(SMK37_PEDAL, 0, 127);
-    CHECK(usb_n == 9 && usb[6] == 0xB0 && usb[7] == 64 && usb[8] == 127, "pedal no preset mínimo");
+    CHECK(usb_n == 9 && usb[6] == 0xB6 && usb[7] == 64 && usb[8] == 127, "pedal no padrão");
     ctl_control_event(SMK37_PEDAL, 0, 0);
 
     /* IDENTIFY */
@@ -218,7 +228,10 @@ int main(void)
 
     /* Botões-slot com LED: só valem com o preset XPS v4 no slot ativo */
     { static uint8_t v4[SMK_PRESET_SIZE];
-      memcpy(v4, smk_default_preset, sizeof v4); v4[SMK_P_FLAGS] = 0; smk_preset_seal(v4);   /* sem BOOT */
+      memcpy(v4, smk_default_preset, sizeof v4); v4[SMK_P_FLAGS] = 0;   /* sem BOOT */
+      /* preset da 0.7: pânico ainda no slot que era do BT */
+      memcpy(v4 + SMK_SLOTS_OFFSET + (SMK_IDX_BUTTON + 4) * SMK_SLOT_SIZE, v4 + SMK_SLOTS_OFFSET + (SMK_IDX_BUTTON + 3) * SMK_SLOT_SIZE, SMK_SLOT_SIZE);
+      smk_preset_seal(v4);
       write_preset(2, v4, 1); }
     { uint8_t sl = 2; cmd(SMK_CMD_SELECT, &sl, 1); }
     clear(); PRESS(13);
@@ -226,10 +239,14 @@ int main(void)
     CHECK(ctl_led_mask() & (1u << 13), "LED PARAM aceso com sustain");
     clear(); PRESS(13);
     CHECK(usb[2] == 0 && !(ctl_led_mask() & (1u << 13)), "PARAM desliga e apaga");
-    ctl_control_event(SMK37_BUTTON, 11, 1);
-    CHECK(ctl_led_mask() & (1u << 11), "LED BT aceso enquanto apertado");
+    clear(); ctl_control_event(SMK37_BUTTON, 11, 1);
+    CHECK(!(ctl_led_mask() & (1u << 11)), "LED BT apagado");
     ctl_control_event(SMK37_BUTTON, 11, 0);
-    CHECK(!(ctl_led_mask() & (1u << 11)), "LED BT apaga ao soltar");
+    CHECK(usb_n == 0 && !(ctl_led_mask() & (1u << 11)), "BT é fixo: não manda MIDI, mesmo com o slot antigo preenchido");
+    ctl_control_event(SMK37_BUTTON, 9, 1);
+    CHECK(usb_n == 6 && usb[1] == 64 && usb[4] == 123 && (ctl_led_mask() & (1u << 9)), "CHORD = pânico, LED aceso enquanto apertado");
+    ctl_control_event(SMK37_BUTTON, 9, 0);
+    CHECK(!(ctl_led_mask() & (1u << 9)), "LED CHORD apaga ao soltar");
     clear(); PRESS(10);
     CHECK(usb_n == 0 && (ctl_led_mask() & (1u << 10)), "GLOBAL abre o menu sem mandar MIDI");
     PRESS(10);
@@ -255,7 +272,7 @@ int main(void)
       for (unsigned t = 0; t < 8; ++t) { now_ms += 125; uint32_t c = ctl_pad_color(7); lit |= c != 0; white |= c == 0x646464; }
       CHECK(lit && white, "pad pisca em branco");
       now_ms += 2000;
-      CHECK(ctl_pad_color(7) == 0x002F64, "depois fica azul (pad estava vazio, brilho limitado)"); }
+      CHECK(ctl_pad_color(7) == 0x640C0C, "depois volta à cor do pad (Saw Lead 5, vermelho, brilho limitado)"); }
     clear(); ctl_control_event(SMK37_PAD, 7, 100); ctl_control_event(SMK37_PAD, 7, 0);
     CHECK(usb_n == 8 && usb[2] == 71 && usb[5] == 72 && usb[6] == 0xC6 && usb[7] == 30, "pad 8 agora troca o tone");
     { struct ctl_view lv; ctl_view_get(&lv);
@@ -315,10 +332,10 @@ int main(void)
     CHECK(!strcmp(v.preset, "XPS-10X v6") && v.slot == 1, "tela: preset");
     ctl_control_event(SMK37_PAD, 2, 100); ctl_control_event(SMK37_PAD, 2, 0);
     ctl_view_get(&v);
-    CHECK(!strcmp(v.tone, "Pulstar Ld") && !strcmp(v.tone_id, "C0784") && v.tone_part == 7, "tela: tone do pad 3");
-    CHECK(v.tone_pad == 3 && v.tone_bank == 1 && v.tone_msb == 71 && v.tone_lsb == 73 && v.tone_pc == 15, "tela: pad e msb/lsb/pc");
+    CHECK(!strcmp(v.tone, "S-Saw Pluck Comp") && !strcmp(v.tone_id, "B0183") && v.tone_part == 7, "tela: tone do pad 3");
+    CHECK(v.tone_pad == 3 && v.tone_bank == 1 && v.tone_msb == 71 && v.tone_lsb == 66 && v.tone_pc == 54, "tela: pad e msb/lsb/pc");
     { uint32_t sel = ctl_pad_color(2), other = ctl_pad_color(0);
-      CHECK(sel == 0x640064 && other == 0x00071F && ctl_pad_color(15) == 0, "LED: pad do tone ativo forte, outros fracos, vazio apagado"); }
+      CHECK(sel == 0x00643E && other == 0x00071F && ctl_pad_color(15) == 0, "LED: pad do tone ativo forte, outros fracos, vazio apagado"); }
     ctl_control_event(SMK37_ENCODER, 0, 3);
     ctl_view_get(&v);
     CHECK(!strcmp(v.action, "CUTOFF P7") && v.value == 67, "tela: knob cutoff");

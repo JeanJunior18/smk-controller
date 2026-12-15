@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'contract'))
 import mido
 from contract import (CMD, ERR, N_CHUNKS, CHUNK_SIZE, PRESET_SLOTS, PRESET_SIZE, CRC_OFFSET,
-                      SLOTS_OFFSET, SLOT_SIZE, MAGIC, SCHEMA_VERSION, KIND, BUTTON_NAMES)
+                      SLOTS_OFFSET, SLOT_SIZE, MAGIC, SCHEMA_VERSION, KIND, BUTTON_IDS, BUTTON_NAMES, BUTTON_NONE)
 import reference as R
 
 ERR_NAME = {v: k for k, v in ERR.items()}
@@ -158,7 +158,7 @@ def summary(b):
 
 
 def minimal():
-    """Igual ao preset MINIMO da firmware: teclas, pitch, mod e pedal."""
+    """Preset MINIMO, usado para esvaziar um slot: teclas, pitch, mod e pedal."""
     p = dict(flags=0, name='MINIMO', key_ch=0, vel_curve=0, vel_fixed=100, octave=0, transpose=0,
              slots=[R.empty_slot() for _ in range(67)])
     p['slots'][56].update(kind=KIND['PITCHBEND'])
@@ -170,7 +170,7 @@ def minimal():
 # ---------- comandos ----------
 def cmd_ls(smk, a):
     print(f'SMK firmware {smk.version}, ativo: ' +
-          (f'PRESET {smk.current + 1}' if smk.current < PRESET_SLOTS else 'MINIMO'))
+          (f'PRESET {smk.current + 1}' if smk.current < PRESET_SLOTS else 'padrão embutido'))
     for s in range(PRESET_SLOTS):
         b = smk.read(s)
         mark = '>' if s == smk.current else ' '
@@ -190,7 +190,7 @@ def cmd_show(smk, a):
     print('  Botões:')
     for n, nm in enumerate(BUTTON_NAMES):
         t = pad_text(slot(b, IDX_BUTTON + n))
-        if t:
+        if t and BUTTON_IDS[n] != BUTTON_NONE:
             print(f'    {nm:<12} {t}')
 
 

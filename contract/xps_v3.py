@@ -66,14 +66,15 @@ def build():
     # Pads: só tones, da lista de timbres (contract/profiles/xps10x_tones.json).
     # O resto fica vazio/apagado até gravar pelo learn (SEQ REC + pad).
     for t in TONES:
-        put("PAD", (t["bank"] - 1) * 16 + t["pad"] - 1, program(CH7, t["msb"], t["lsb"], t["pc"], tuple(t["color"]), t["name"]))
+        for bank, pad in t["pads"]:      # o mesmo timbre pode estar em mais de um pad; lista vazia = só sugestão
+            put("PAD", (bank - 1) * 16 + pad - 1, program(CH7, t["msb"], t["lsb"], t["pc"], tuple(t["color"]), t["name"]))
 
-    # Botões livres (ordem de BUTTON_IDS: ARP, NOTE REPEAT, SCALE, CHORD, BT, PARAM, FX)
+    # Botões livres. ARP fica vazio (= arpejador); o BT é fixo, reservado para o Bluetooth.
     panic = [TOKEN["STATUS_CH"], 0xB0, 64, 0, TOKEN["STATUS_CH"], 0xB0, 123, 0]
     b = empty_slot()
     b.update(kind=KIND["TEMPLATE"], mode=MODE["TRIGGER"], ch=CH7, max=127,
              tmpl_len=len(panic), tmpl=panic + [0] * (TMPL_MAX - len(panic)))
-    put("BUTTON", BUTTON_NAMES.index("BT"), b)                                  # pânico
+    put("BUTTON", BUTTON_NAMES.index("CHORD"), b)                               # pânico
     put("BUTTON", BUTTON_NAMES.index("PARAM"), cc(CH7, 64, MODE["TOGGLE"]))     # sustain travado
     put("BUTTON", BUTTON_NAMES.index("FX"), cc(CH7, 65, MODE["TOGGLE"]))        # portamento
 

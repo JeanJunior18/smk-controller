@@ -22,6 +22,7 @@
 #define SMK_NAME_MAX                 16
 #define SMK_CH_KEY                   0x10
 #define SMK_NO_BANK                  0x80
+#define SMK_BUTTON_NONE              0xFF
 #define SMK_EVENT_BUTTON_BASE        0x48
 #define SMK_EVENT_KEY                0x60
 
@@ -112,7 +113,7 @@ enum {
 #define SMK_IDX_BUTTON               60
 #define SMK_COUNT_BUTTON             7
 /* Botões físicos que são slots BUTTON (na ordem dos slots) */
-#define SMK_BUTTON_IDS { 6, 7, 8, 9, 11, 13, 14 }
+#define SMK_BUTTON_IDS { 6, 7, 8, 9, 255, 13, 14 }
 
 /* Offsets dentro do slot */
 #define SMK_S_KIND                   0

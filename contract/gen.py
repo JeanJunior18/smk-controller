@@ -12,7 +12,7 @@ HDR = "/* GERADO por contract/gen.py — não editar. Schema %d */\n" % SCHEMA_V
 def w(path, text):
     path = os.path.join(ROOT, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w", newline="\n").write(text)
+    open(path, "w", encoding="utf-8", newline="\n").write(text)
     print("escrito", os.path.relpath(path, ROOT))
 
 
@@ -31,7 +31,7 @@ def gen_c():
                  ("N_SLOTS", N_SLOTS), ("SLOT_SIZE", SLOT_SIZE), ("SLOTS_OFFSET", SLOTS_OFFSET),
                  ("CRC_OFFSET", CRC_OFFSET), ("PRESET_SIZE", PRESET_SIZE), ("N_CHUNKS", N_CHUNKS),
                  ("STEPS_MAX", STEPS_MAX), ("TMPL_MAX", TMPL_MAX), ("NAME_MAX", NAME_MAX),
-                 ("CH_KEY", "0x%02X" % CH_KEY), ("NO_BANK", "0x%02X" % NO_BANK),
+                 ("CH_KEY", "0x%02X" % CH_KEY), ("NO_BANK", "0x%02X" % NO_BANK), ("BUTTON_NONE", "0x%02X" % BUTTON_NONE),
                  ("EVENT_BUTTON_BASE", "0x%02X" % EVENT_BUTTON_BASE), ("EVENT_KEY", "0x%02X" % EVENT_KEY)]:
         d("SMK_" + n, v)
     L.append("")
@@ -58,8 +58,28 @@ def gen_c():
 
 def gen_default(preset_bytes):
     w("firmware/contract/smk_default_preset.inc",
-      HDR + "/* Preset padrão: XPS-10X v3 */\nstatic const unsigned char smk_default_preset[%d] = {\n%s\n};\n"
+      HDR + "/* Preset padrão (inteiro, para os testes): XPS-10X */\nstatic const unsigned char smk_default_preset[%d] = {\n%s\n};\n"
       % (len(preset_bytes), c_bytes(preset_bytes)))
+    packed = pack_default(preset_bytes)
+    w("firmware/contract/smk_default_packed.inc",
+      HDR + "/* Preset padrão embutido na firmware: trechos [pular, n, n bytes] sobre um preset de slots vazios, sem o CRC.\n"
+      " * Quem abre é default_preset() em ctl.c. */\nstatic const uint8_t smk_default_packed[%d] = {\n%s\n};\n"
+      % (len(packed), c_bytes(packed)))
+
+
+def pack_default(pb):
+    """Só o que difere de um preset zerado com slots vazios."""
+    base = bytearray(SLOTS_OFFSET) + R.encode_slot(R.empty_slot()) * N_SLOTS
+    diff = [i for i in range(CRC_OFFSET) if pb[i] != base[i]]
+    runs = []
+    for i in diff:      # junta trechos separados por até 2 bytes iguais: custa menos que um cabeçalho novo
+        if runs and i - runs[-1][1] <= 3 and i - runs[-1][0] < 255: runs[-1][1] = i
+        else: runs.append([i, i])
+    out, pos = [], 0
+    for a, b in runs:
+        while a - pos > 255: out += [255, 0]; pos += 255
+        out += [a - pos, b - a + 1, *pb[a:b + 1]]; pos = b + 1
+    return out
 
 
 # ---------- JS ----------

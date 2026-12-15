@@ -164,7 +164,7 @@ function renderFacts() {
   const bpm = live.clocks.length > 12 ? Math.round(60000 / (24 * (live.clocks.at(-1) - live.clocks[0]) / (live.clocks.length - 1))) : null;
   const facts = [
     ['Firmware', rig.info ? `${rig.info.fw} (schema ${rig.info.schema})` : '—'],
-    ['Preset ativo', rig.info ? (rig.info.active < C.PRESET_SLOTS ? `${rig.info.active + 1}${live.preset ? ' · ' + live.preset.name : ''}` : 'mínimo') : '—'],
+    ['Preset ativo', rig.info ? (rig.info.active < C.PRESET_SLOTS ? `${rig.info.active + 1}${live.preset ? ' · ' + live.preset.name : ''}` : 'padrão da firmware') : '—'],
     ['Clock do XPS', bpm ? `${bpm} BPM` : 'sem clock'],
     ['Ponte', rig.bridge ? 'ligada' : 'desligada'],
   ];
@@ -247,7 +247,7 @@ const FIXED = {
   0: 'Toque troca o banco dos knobs. Segurado, vira SHIFT (com pad 1 a 8 troca o preset; com ARP liga o hold).',
   1: 'Troca o banco dos faders.', 2: 'Preset anterior.', 3: 'Próximo preset.', 4: 'Oitava abaixo.', 5: 'Oitava acima.',
   10: 'Abre o menu de configurações do SMK (canal, velocity, arpejador, calibração das rodas).',
-  12: 'Sem função nesta versão.', 15: 'Troca o banco dos pads.', 16: 'Play/Stop do XPS.',
+  11: 'Reservado para o Bluetooth. Ainda sem função nesta versão.', 12: 'Sem função nesta versão.', 15: 'Troca o banco dos pads.', 16: 'Play/Stop do XPS.',
   17: 'Learn de tone: aperte, depois toque um pad, e o tone atual da parte das teclas é gravado nele.',
 };
 

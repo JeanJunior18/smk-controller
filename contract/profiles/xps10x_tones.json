@@ -1,21 +1,22 @@
 {
   "profile": "XPS-10X",
-  "source": "smk37-xps-setup-asherlabs-v6.smk37 + SMK37 XPS10X mapa v6.pdf",
-  "note": "Lista de timbres favoritos. bank/pad = posição no preset de fábrica (pads só de tone). msb/lsb/pc = Bank Select MSB/LSB e Program Change (0-127) da parte.",
+  "source": "smk37-xps-setup-asherlabs-v6.smk37 + mapa v6; banco 1 revisado pelo Jean em 15/12/2026",
+  "note": "Lista de timbres sugeridos. pads = posições [banco, pad] no preset de fábrica (lista vazia = só sugestão). msb/lsb/pc = Bank Select MSB/LSB e Program Change (0-127) da parte.",
   "tones": [
-    {"id": "C0766", "name": "R&B Tri Ld 1",  "msb": 71, "lsb": 72, "pc": 125, "color": [0, 64, 255],   "bank": 1, "pad": 1},
-    {"id": "C0762", "name": "Sinetific",     "msb": 71, "lsb": 72, "pc": 121, "color": [0, 192, 255],  "bank": 1, "pad": 2},
-    {"id": "C0784", "name": "Pulstar Ld",    "msb": 71, "lsb": 73, "pc": 15,  "color": [255, 0, 255],  "bank": 1, "pad": 3},
-    {"id": "B0183", "name": "S-Saw Pluck",   "msb": 71, "lsb": 66, "pc": 54,  "color": [0, 255, 160],  "bank": 1, "pad": 4},
-    {"id": "C0574", "name": "Bright Brass",  "msb": 71, "lsb": 71, "pc": 61,  "color": [255, 192, 0],  "bank": 1, "pad": 5},
-    {"id": "D0141", "name": "GM2 Alto Sax",  "msb": 71, "lsb": 78, "pc": 12,  "color": [255, 128, 0],  "bank": 1, "pad": 6},
-    {"id": "C0763", "name": "JUNO Soft Ld",  "msb": 71, "lsb": 72, "pc": 122, "color": [0, 64, 255],   "bank": 2, "pad": 1},
-    {"id": "B0130", "name": "Sine Lead 5",   "msb": 71, "lsb": 66, "pc": 1,   "color": [0, 192, 255],  "bank": 2, "pad": 2},
-    {"id": "C0755", "name": "Tri Lead 1",    "msb": 71, "lsb": 72, "pc": 114, "color": [0, 128, 255],  "bank": 2, "pad": 3},
-    {"id": "C0764", "name": "PeakArpSine",   "msb": 71, "lsb": 72, "pc": 123, "color": [255, 0, 255],  "bank": 2, "pad": 4},
-    {"id": "C1058", "name": "DetuneSeqSaw",  "msb": 71, "lsb": 75, "pc": 33,  "color": [0, 255, 160],  "bank": 2, "pad": 5},
-    {"id": "C0806", "name": "JP8000 Brass",  "msb": 71, "lsb": 73, "pc": 37,  "color": [255, 192, 0],  "bank": 2, "pad": 6},
-    {"id": "C0550", "name": "Flugel Horn",   "msb": 71, "lsb": 71, "pc": 37,  "color": [255, 255, 0],  "bank": 2, "pad": 7},
-    {"id": "C0639", "name": "XP TnrBrethy",  "msb": 71, "lsb": 71, "pc": 126, "color": [255, 128, 0],  "bank": 2, "pad": 8}
+    {"id": "C0766", "name": "R&B Tri Ld 1", "msb": 71, "lsb": 72, "pc": 125, "color": [0, 64, 255], "pads": [[1, 1]]},
+    {"id": "C0762", "name": "Sinetific", "msb": 71, "lsb": 72, "pc": 121, "color": [0, 192, 255], "pads": [[1, 2]]},
+    {"id": "B0183", "name": "S-Saw Pluck Comp", "msb": 71, "lsb": 66, "pc": 54, "color": [0, 255, 160], "pads": [[1, 3]]},
+    {"id": "C1058", "name": "DetuneSeqSaw", "msb": 71, "lsb": 75, "pc": 33, "color": [160, 0, 255], "pads": [[1, 4], [2, 5]]},
+    {"id": "C0574", "name": "Bright Brass", "msb": 71, "lsb": 71, "pc": 61, "color": [255, 192, 0], "pads": [[1, 5]]},
+    {"id": "D0141", "name": "GM2 Alto Sax", "msb": 71, "lsb": 78, "pc": 12, "color": [255, 128, 0], "pads": [[1, 6]]},
+    {"id": "B0130", "name": "Sine Lead 5", "msb": 71, "lsb": 66, "pc": 1, "color": [0, 192, 255], "pads": [[1, 7], [2, 2]]},
+    {"id": "C0706", "name": "Saw Lead 5", "msb": 71, "lsb": 72, "pc": 65, "color": [255, 32, 32], "pads": [[1, 8]]},
+    {"id": "C0763", "name": "JUNO Soft Ld", "msb": 71, "lsb": 72, "pc": 122, "color": [0, 64, 255], "pads": [[2, 1]]},
+    {"id": "C0755", "name": "Tri Lead 1", "msb": 71, "lsb": 72, "pc": 114, "color": [0, 128, 255], "pads": [[2, 3]]},
+    {"id": "C0764", "name": "PeakArpSine", "msb": 71, "lsb": 72, "pc": 123, "color": [255, 0, 255], "pads": [[2, 4]]},
+    {"id": "C0806", "name": "JP8000 Brass", "msb": 71, "lsb": 73, "pc": 37, "color": [255, 192, 0], "pads": [[2, 6]]},
+    {"id": "C0550", "name": "Flugel Horn", "msb": 71, "lsb": 71, "pc": 37, "color": [255, 255, 0], "pads": [[2, 7]]},
+    {"id": "C0639", "name": "XP TnrBrethy", "msb": 71, "lsb": 71, "pc": 126, "color": [255, 128, 0], "pads": [[2, 8]]},
+    {"id": "C0784", "name": "Pulstar Ld", "msb": 71, "lsb": 73, "pc": 15, "color": [255, 0, 255], "pads": []}
   ]
 }

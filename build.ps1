@@ -23,7 +23,7 @@ Copy-Item -Recurse $vendor $src
 $ctl = Join-Path $src 'app\ctl'
 New-Item -ItemType Directory -Force $ctl | Out-Null
 Copy-Item (Join-Path $root 'firmware\ctl\*.c'), (Join-Path $root 'firmware\ctl\*.h'), (Join-Path $root 'firmware\ctl\*.inc') $ctl
-foreach ($f in 'smk_proto.c','smk_proto.h','smk_contract.h') {
+foreach ($f in 'smk_proto.c','smk_proto.h','smk_contract.h','smk_default_packed.inc') {
     Copy-Item (Join-Path $root "firmware\contract\$f") $ctl
 }
 # Banco DX7 de fábrica reduzido a 1 voz (libera ~9,8 KB de flash para o controlador)

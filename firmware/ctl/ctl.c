@@ -5,6 +5,7 @@
 #include "ctl_map.h"
 #include "ctl_arp.h"
 #include "smk_proto.h"
+#include "smk_default_packed.inc"
 #include "fm1.h"
 #include "smk37_controls.h"
 #include <stddef.h>
@@ -15,6 +16,7 @@
 /* Botões físicos (ids do scanner, 0..17), conferidos no SMK-37 Pro:
  * 0 KNOB BANK, 1 FADER BANK, 2 <, 3 >, 4 OCTAVE-, 5 OCTAVE+, 6 ARP, 7 NOTE REPEAT,
  * 8 SCALE, 9 CHORD, 10 GLOBAL, 11 BT, 12 PATCH, 13 PARAM, 14 FX, 15 SEQ, 16 SEQ PLAY, 17 SEQ REC.
+ * BT: fixo, reservado para o Bluetooth (ainda sem função).
  * KNOB BANK: toque = banco dos knobs; segurado junto com outro controle = SHIFT. */
 enum { BTN_KNOB_BANK = 0, BTN_FADER_BANK = 1, BTN_PREV = 2, BTN_NEXT = 3, BTN_OCT_DOWN = 4,
        BTN_OCT_UP = 5, BTN_GLOBAL = 10, BTN_PATCH = 12, BTN_SEQ = 15, BTN_SEQ_PLAY = 16, BTN_SEQ_REC = 17, BTN_COUNT = 18,
@@ -335,6 +337,7 @@ SMK_SIZE static void boot_load(void)
         if (first_valid < 0) first_valid = (int)s;
     }
     if (first_valid >= 0 && flash_load((unsigned)first_valid, tmp) == SMK_ERR_OK) activate(tmp, (unsigned)first_valid);
+    else activate(active, 0x7F);
 }
 
 /* ---------- protocolo ---------- */
@@ -425,26 +428,21 @@ SMK_SIZE static void handle(uint8_t cmd, const uint8_t *pl, size_t n)
 }
 
 /* ---------- modo ---------- */
-/* Preset mínimo quando a flash não tem nenhum: teclas no canal 1, rodas e pedal.
- * O preset completo (ex.: XPS-10X v3) é gravado pelo site ou por tools/upload_preset.py. */
-SMK_SIZE static void minimal_preset(uint8_t *p)
+/* Configuração padrão (contract/xps_v3.py), usada quando a flash não tem nenhum preset. */
+SMK_SIZE static void default_preset(uint8_t *p)
 {
     memset(p, 0, SMK_PRESET_SIZE);
-    memcpy(p, "SMKC", 4);
-    p[SMK_P_SCHEMA] = SMK_SCHEMA_VERSION;
-    memcpy(p + SMK_P_NAME, "MINIMO", 6);
     for (unsigned i = 0; i < SMK_N_SLOTS; ++i) {
         uint8_t *s = p + SMK_SLOTS_OFFSET + i * SMK_SLOT_SIZE;
         s[SMK_S_CH] = SMK_CH_KEY; s[SMK_S_MAX] = 127;
         s[SMK_S_BANK_MSB] = s[SMK_S_BANK_LSB] = SMK_NO_BANK;
     }
-    uint8_t *s = p + SMK_SLOTS_OFFSET + SMK_IDX_PITCH * SMK_SLOT_SIZE;
-    s[SMK_S_KIND] = SMK_KIND_PITCHBEND;
-    s = p + SMK_SLOTS_OFFSET + SMK_IDX_MOD * SMK_SLOT_SIZE;
-    s[SMK_S_KIND] = SMK_KIND_CC; s[SMK_S_PARAM] = 1;
-    s = p + SMK_SLOTS_OFFSET + SMK_IDX_PEDAL * SMK_SLOT_SIZE;
-    s[SMK_S_KIND] = SMK_KIND_CC; s[SMK_S_PARAM] = 64; s[SMK_S_MODE] = SMK_MODE_MOMENTARY;
-    smk_preset_seal(p);
+    for (size_t i = 0; i + 1 < sizeof smk_default_packed; ) {
+        unsigned n = smk_default_packed[i + 1];
+        p += smk_default_packed[i];
+        memcpy(p, smk_default_packed + i + 2, n);
+        p += n; i += 2u + n;
+    }
 }
 
 SMK_SIZE static void preset_action(void)
@@ -605,13 +603,14 @@ SMK_SIZE static void global_toggle(void)
     if (global_open) { global_sel = 0; action("CONFIGURACOES", -1); }
     else if (!global_dirty) action("CONFIG SEM MUDANCA", -1);
     else if (current < SMK_PRESET_SLOTS) global_save = 1;
-    else action("VALE ATE DESLIGAR", -1);       /* preset mínimo: não tem slot na flash */
+    else action("VALE ATE DESLIGAR", -1);       /* padrão embutido: não tem slot na flash */
     touch();
 }
 
 SMK_SIZE void ctl_init(void)
 {
-    minimal_preset(active);
+    default_preset(active);
+    smk_preset_seal(active);
     ctl_map_init(&map, active, out_usb, 0);
     ctl_arp_init(&arp, out_usb, 0);
     arp_load();
@@ -857,7 +856,7 @@ SMK_SIZE static uint32_t button_leds(void)
     for (unsigned n = 0; n < SMK_COUNT_BUTTON; ++n) {
         unsigned idx = SMK_IDX_BUTTON + n;
         const uint8_t *s = active + SMK_SLOTS_OFFSET + idx * SMK_SLOT_SIZE;
-        if (s[SMK_S_KIND] == SMK_KIND_OFF) continue;
+        if (ids[n] == SMK_BUTTON_NONE || s[SMK_S_KIND] == SMK_KIND_OFF) continue;
         unsigned mode = s[SMK_S_MODE];
         int lit = (mode == SMK_MODE_TOGGLE || mode == SMK_MODE_CYCLE) ? ctl_map_slot_on(&map, idx)
                                                                       : (int)((buttons >> ids[n]) & 1u);

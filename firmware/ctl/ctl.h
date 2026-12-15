@@ -6,8 +6,8 @@
 #include <stdint.h>
 
 #define CTL_FW_MAJOR 0
-#define CTL_FW_MINOR 7
-#define CTL_FW_PATCH 1
+#define CTL_FW_MINOR 8
+#define CTL_FW_PATCH 0
 
 /* Setores da flash de usuário usados pelos presets (slots de projeto 7..14). */
 #define CTL_FIRST_SECTOR 7u
@@ -33,7 +33,7 @@ enum { CTL_G_KEYCH, CTL_G_CURVE, CTL_G_VFIX, CTL_G_OCT, CTL_G_TRANSP,
 
 struct ctl_view {
     uint32_t version;
-    char preset[17];      uint8_t slot;          /* slot 0x7F = preset mínimo */
+    char preset[17];      uint8_t slot;          /* slot 0x7F = padrão embutido */
     char tone[17];        char tone_id[8];       uint8_t tone_part;   /* parte 1..16, 0 = nenhum */
     uint8_t tone_pad, tone_bank, tone_msb, tone_lsb, tone_pc;          /* pad 1..16 (0 = ?), banco 1..3 */
     char action[20];      int16_t value;         uint8_t vmax;        /* value < 0: sem barra */

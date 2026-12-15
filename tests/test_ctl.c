@@ -87,14 +87,16 @@ int main(void)
     ctl_map_pad(&m, 0, 0);
     EXPECT_NONE("pad program solto");
 
-    /* Pads 1..6 do banco 1 são tones da lista; 7..16 vazios: não mandam nada e ficam apagados */
+    /* Pads 1..8 do banco 1 são tones da lista; 9..16 vazios: não mandam nada e ficam apagados */
     ctl_map_pad(&m, 5, 100); ctl_map_pad(&m, 5, 0);
     EXPECT("pad 6 = GM2 Alto Sax", 0xB6, 0, 71, 0xB6, 0x20, 78, 0xC6, 12);
-    for (unsigned i = 6; i < 16; ++i) { ctl_map_pad(&m, i, 100); ctl_map_pad(&m, i, 0); }
+    ctl_map_pad(&m, 7, 100); ctl_map_pad(&m, 7, 0);
+    EXPECT("pad 8 = Saw Lead 5", 0xB6, 0, 71, 0xB6, 0x20, 72, 0xC6, 65);
+    for (unsigned i = 8; i < 16; ++i) { ctl_map_pad(&m, i, 100); ctl_map_pad(&m, i, 0); }
     EXPECT_NONE("pads vazios");
     CHECK(ctl_map_pad_color(&m, 9) == 0, "pad vazio apagado");
 
-    /* Botões (ordem: ARP, NOTE REPEAT, SCALE, CHORD, BT, PARAM, FX) */
+    /* Botões (ordem: ARP, NOTE REPEAT, SCALE, CHORD, reservado, PARAM, FX) */
     ctl_map_button(&m, 5, 1); ctl_map_button(&m, 5, 0);
     EXPECT("PARAM sustain on", 0xB6, 64, 127);
     CHECK(ctl_map_slot_on(&m, SMK_IDX_BUTTON + 5), "estado sustain ligado");
@@ -103,7 +105,9 @@ int main(void)
     ctl_map_button(&m, 6, 1); ctl_map_button(&m, 6, 0);
     EXPECT("FX portamento on", 0xB6, 65, 127);
     ctl_map_button(&m, 4, 1); ctl_map_button(&m, 4, 0);
-    EXPECT("BT pânico", 0xB6, 64, 0, 0xB6, 123, 0);
+    EXPECT_NONE("slot reservado vazio");
+    ctl_map_button(&m, 3, 1); ctl_map_button(&m, 3, 0);
+    EXPECT("CHORD pânico", 0xB6, 64, 0, 0xB6, 123, 0);
     ctl_map_button(&m, 0, 1); ctl_map_button(&m, 0, 0);
     EXPECT_NONE("ARP livre");
 

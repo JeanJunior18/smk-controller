@@ -143,7 +143,8 @@ void ctl_screen_page(void)
             text(6, 45, t, 1, ACCENT, PANEL);
             text(66, 45, v->preset, 1, TEXT, PANEL);
         } else {
-            text(6, 45, "PRESET MINIMO - GRAVE PELO SITE", 1, AMBER, PANEL);
+            text(6, 45, "PADRAO", 1, ACCENT, PANEL);
+            text(66, 45, v->preset, 1, TEXT, PANEL);
         }
     }
     if (v->global && (m & 12)) { ctl_global_menu(v); m &= ~12u; }
