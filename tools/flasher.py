@@ -10,6 +10,19 @@ read = lambda *p: open(os.path.join(ROOT, *p), encoding='utf-8').read()
 
 HEAD = '''<title>Gravar a firmware SMK Controller | Asher Labs</title>
 <meta name="description" content="Instale ou atualize a firmware SMK Controller no M-VAVE SMK-37 Pro pelo navegador.">
+<meta name="theme-color" content="#050505">
+<link rel="canonical" href="https://asherlabs.com.br/smk-controller/gravar/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Asher Labs">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:title" content="Gravar a firmware SMK Controller">
+<meta property="og:description" content="Instale ou atualize a firmware no M-VAVE SMK-37 Pro pelo navegador. Gratuito.">
+<meta property="og:url" content="https://asherlabs.com.br/smk-controller/gravar/">
+<meta property="og:image" content="https://www.asherlabs.com.br/smk-controller/img/compartilhar.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SMK-37 com os pads coloridos e o nome SMK Controller, da Asher Labs">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../img/flask.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
