@@ -27,6 +27,17 @@ No ar em [asherlabs.com.br/smk-controller](https://asherlabs.com.br/smk-controll
 
 Quem publica é o repositório `asherlabs-homepage`, que serve uma cópia de `web/` em `smk-controller/`. O passo a passo está no README de lá.
 
+## Publicar uma versão da firmware
+
+1. Suba a versão em `firmware/ctl/ctl.h` e faça commit.
+2. Rode `powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Notes "O que mudou."`. Ele compila e preenche `web/gravar/` com a página de gravação, o código-fonte exato da versão, as licenças e o `firmware.json`.
+3. Grave no aparelho a partir de `web/gravar/` e teste.
+4. Faça commit de `web/gravar/` e atualize a homepage.
+
+O site compara a versão do SMK com a do `firmware.json`. Se for mais antiga, ou se o SMK não responder como a nossa firmware, ele mostra um aviso com o link para `gravar/`.
+
+A página de gravação é montada por `tools/flasher.py` a partir do workbench da M-VAVE: edite os textos em `tools/flasher/page.html` e `tools/flasher/pt.json`, nunca em `web/gravar/index.html`.
+
 ## Licença
 
 A firmware é GPLv3, derivada do `smk37_open`. A exceção de ligação com o SDK e os termos dos componentes de terceiros estão em `vendor/smk37_open/LICENSE.md` e `vendor/smk37_open/THIRD_PARTY.md`.

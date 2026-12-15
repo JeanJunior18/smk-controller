@@ -1,0 +1,66 @@
+<header class="top">
+  <a class="brand" href="https://asherlabs.com.br" aria-label="Asher Labs">
+    <img src="../img/flask.svg" alt="" width="28" height="28">
+    <span>Asher Labs</span>
+  </a>
+  <h1>Gravar firmware</h1>
+  <div class="links"><a class="link" href="../">Voltar ao editor</a></div>
+</header>
+<main class="flash">
+  <h2>SMK Controller __VERSION__</h2>
+  <p>__NOTES__</p>
+  <div class="notice"><p><strong>Só para o SMK-37 Pro.</strong> Não grave no Elite.</p></div>
+
+  <h3>1. Antes de gravar</h3>
+  <ul>
+    <li>Se o SMK já usa a SMK Controller, baixe o backup na aba Presets do <a href="../">editor</a>. Se usa outra firmware, salve antes os projetos e samples dela.</li>
+    <li>Feche as abas do editor e os programas que usam o MIDI do SMK.</li>
+    <li>Use o Chrome ou o Edge no computador, com o SMK ligado direto no USB, sem hub.</li>
+  </ul>
+
+  <h3>2. Gravar</h3>
+  <p>Conecte, marque a caixa do backup e comece. O SMK reinicia sozinho no meio do processo: não tire o cabo nem desligue até aparecer que terminou.</p>
+  <div id="flasher" class="panel"><p id="flasher-loading">Carregando o gravador…</p><noscript>Ative o JavaScript para gravar.</noscript></div>
+
+  <h3>3. Conferir</h3>
+  <p>Desligue e ligue o SMK, abra o <a href="../">editor</a> e clique em Conectar. A versão __VERSION__ deve aparecer embaixo do desenho do SMK. Se faltar algum preset, use Restaurar backup na aba Presets.</p>
+
+  <h3 id="travou">Se travar</h3>
+  <p><strong>Não desligue o SMK logo de cara.</strong> A gravação pode ficar até 3 minutos sem avançar. Se parar de vez, esta página mostra um erro em vermelho. Só depois disso siga o caso abaixo.</p>
+  <details class="help"><summary>Parou no meio ou deu erro durante a gravação</summary>
+    <ol>
+      <li>Deixe esta página aberta, na mesma versão.</li>
+      <li>Tire e recoloque o cabo USB. Se o SMK continuar parado, desligue e ligue.</li>
+      <li>Clique em <strong>Conectar o SMK</strong>. Se ele estiver na tela de atualização, a página pede para confirmar o modelo: só aceite se for o SMK-37 Pro.</li>
+      <li>Com a caixa do backup marcada, clique em <strong>Gravar</strong>. A gravação recomeça do zero.</li>
+    </ol>
+  </details>
+  <details class="help"><summary>Deu erro no fim, quando o SMK ia reiniciar</summary>
+    <p>A gravação pode ter terminado mesmo assim. Desligue e ligue o SMK e confira a versão no editor. Se ele não abrir normalmente, siga os passos do caso anterior.</p>
+  </details>
+  <details class="help"><summary>Fechei a página ou o computador desligou</summary>
+    <p>Abra esta página de novo, conecte o SMK como ele estiver, mesmo na tela de atualização, e grave outra vez.</p>
+  </details>
+  <details class="help"><summary>A página não encontra o SMK</summary>
+    <ol>
+      <li>Feche tudo que usa MIDI: editor, DAW e outras abas. No Windows, um programa pode prender a porta só para ele.</li>
+      <li>Use outro cabo, que seja de dados e não só de carga, e outra porta USB.</li>
+      <li>Desligue e ligue o SMK, recarregue esta página e conecte de novo.</li>
+      <li>Confira se o navegador não bloqueou os dispositivos MIDI, no ícone ao lado do endereço.</li>
+    </ol>
+  </details>
+  <details class="help"><summary>O SMK não liga ou não aparece mais no computador</summary>
+    <p>Esta página precisa que o SMK responda pelo USB, então não consegue recuperar esse caso. Não tente a gravação forçada. Procure a M-VAVE, pelos <a href="https://www.m-vave.com/download" rel="noopener">downloads</a> ou pelo <a href="https://forum.m-vave.com" rel="noopener">fórum</a>, e informe o modelo e a mensagem de erro.</p>
+  </details>
+
+  <h3>Voltar para a firmware original</h3>
+  <p>Em <strong>Opções avançadas</strong>, no gravador, use <strong>Voltar para a original (V16)</strong>.</p>
+
+  <h3>Licença e código</h3>
+  <p class="hint">Firmware e gravador modificados pela Asher Labs a partir do SMK37 Open, © 2026 M-VAVE, sem vínculo com a M-VAVE e sem garantia. GPLv3 com exceção de ligação com o SDK: <a href="LICENSE.md">licença</a>, <a href="THIRD_PARTY.md">componentes de terceiros</a> e <a href="__SOURCE__">código-fonte desta versão</a>.</p>
+</main>
+<footer class="foot">
+  <p>SMK Controller __VERSION__</p>
+  <button type="button" class="coffee" id="pix-copy" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
+</footer>
+<script type="module" src="../js/coffee.js"></script>

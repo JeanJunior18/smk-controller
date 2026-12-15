@@ -30,6 +30,7 @@ export class Rig extends Emitter {
     this.queue = Promise.resolve();
     this.waiter = null;          // { cmd, resolve, timer }
     this.info = null;            // IDENTIFY do SMK
+    this.probe = null;           // 'ok' = respondeu ao IDENTIFY, 'silent' = conectado sem responder, null = não se sabe
   }
 
   get supported() { return 'requestMIDIAccess' in navigator; }
@@ -71,15 +72,19 @@ export class Rig extends Emitter {
     if (this.xpsIn) this.xpsIn.onmidimessage = e => this.fromXps(e.data);
     const smkReady = !!(this.smkIn && this.smkOut);
     if (smkReady && !this.info) this.hello();
-    if (!smkReady) this.info = null;
+    if (!smkReady) { this.info = null; this.probe = null; }
     this.emit('state');
   }
 
   async hello() {
-    try {
-      this.info = await this.identify();
-      await this.learn(true);            // EVENTs alimentam o monitor e o learn do editor
-    } catch { this.info = null; }
+    const { smkIn, smkOut } = this;
+    let info = null;
+    for (let t = 0; t < 2 && !info; t++) try { info = await this.identify(); } catch { /* tenta de novo */ }
+    if (smkIn !== this.smkIn || smkOut !== this.smkOut) return;   // a porta mudou enquanto esperava
+    this.info = info;
+    this.probe = info ? 'ok' : 'silent';
+    // EVENTs alimentam o monitor e o learn do editor. Sem eles, a firmware ainda é a nossa.
+    if (info) try { await this.learn(true); } catch { /* versão antiga */ }
     this.emit('state');
   }
 

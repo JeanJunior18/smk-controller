@@ -1,6 +1,7 @@
 // node tests/test_js.mjs
 import { readFileSync } from 'node:fs';
 import * as S from '../web/contract/smk_contract.js';
+import { compareVersions, firmwareNotice } from '../web/js/firmware.js';
 
 const V = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
 const { C } = S;
@@ -36,6 +37,15 @@ for (const f of frames) {
 }
 check(eq(rebuilt, V.preset), 'rebuild');
 check(S.controlIndex('PAD', 0) === 24 && S.controlIndex('PAD_PRESSURE') === 59, 'índices');
+
+// aviso de firmware
+const pub = { version: '0.7.1' }, fw = (v, model = C.MODEL.PRO) => ({ fw: v, model });
+check(compareVersions('0.7.9', '0.7.10') < 0 && compareVersions('1.0.0', '0.9.9') > 0 && compareVersions('0.7.1', '0.7.1') === 0, 'versões');
+check(firmwareNotice('ok', fw('0.7.0'), pub)?.action === 'Atualizar para a 0.7.1', 'versão antiga avisa');
+check(firmwareNotice('ok', fw('0.7.1'), pub) === null && firmwareNotice('ok', fw('0.8.0'), pub) === null, 'atual ou mais nova não avisa');
+check(firmwareNotice('silent', null, null)?.action, 'firmware desconhecida avisa');
+check(firmwareNotice(null, null, pub) === null && firmwareNotice('ok', fw('0.7.0'), null) === null, 'sem SMK ou sem versão publicada não avisa');
+check(firmwareNotice('ok', fw('0.7.0', C.MODEL.ELITE), pub)?.action === null, 'Elite avisa sem mandar gravar a do Pro');
 
 console.log(fails ? `JS: ${fails} falha(s)` : 'JS: tudo ok');
 process.exit(fails ? 1 : 0);

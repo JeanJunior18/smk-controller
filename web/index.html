@@ -21,6 +21,7 @@
     <div class="links" id="links">
       <span class="link" id="link-smk"><i></i>SMK</span>
       <span class="link" id="link-xps"><i></i>XPS</span>
+      <a class="button" href="gravar/" title="Atualizar a firmware ou voltar para a original">Gravar firmware</a>
       <button class="primary" id="connect">Conectar</button>
     </div>
   </header>
@@ -141,8 +142,10 @@
 
   <footer class="foot">
     <p>Firmware SMK Controller, de código aberto (GPLv3) sobre a base da M-VAVE. O site funciona no Chrome e no Edge, que têm Web MIDI.</p>
+    <button type="button" class="coffee" id="pix-copy" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/coffee.js"></script>
 </body>
 </html>

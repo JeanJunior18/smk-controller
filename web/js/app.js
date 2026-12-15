@@ -2,6 +2,7 @@
 import { C, decodePreset, encodePreset, emptySlot } from '../contract/smk_contract.js';
 import { Rig, dt1, rq1, XPS_ADDR } from './midi.js';
 import { SmkDrawing, XpsDrawing, SMK_BUTTONS } from './instruments.js';
+import { loadPublished, firmwareNotice } from './firmware.js';
 import { loadTones, toneBrowser } from './tonebrowser.js';
 import { toneCode, parseToneCode, ccName, CC_NAMES, PARTS, noteName, describe, hex } from './xps.js';
 
@@ -171,6 +172,19 @@ function renderFacts() {
 }
 let factsTimer = null;
 
+// ---------- aviso de firmware ----------
+let published = null;   // gravar/firmware.json
+function renderFirmwareNotice() {
+  if (!rig.supported) return;   // o aviso de navegador sem Web MIDI tem prioridade
+  const n = $('#notice'), x = firmwareNotice(rig.probe, rig.info, published);
+  n.hidden = !x;
+  n.classList.toggle('update', rig.probe === 'ok');
+  if (!x) { n.replaceChildren(); return; }
+  n.replaceChildren(h('p', {}, x.text), ...(x.action ? [h('div', { class: 'notice-actions' },
+    rig.info ? h('button', { onclick: () => showTab($('#t-slots')) }, 'Ir para o backup') : null,
+    h('a', { class: 'button primary', href: 'gravar/' }, x.action))] : []));
+}
+
 function renderState() {
   const smkOn = !!rig.info, xpsOn = !!(rig.xpsIn && rig.xpsOut);
   $('#link-smk').classList.toggle('on', smkOn);
@@ -181,6 +195,7 @@ function renderState() {
   document.querySelectorAll('[data-needs="smk"]').forEach(b => { b.disabled = !smkOn; });
   document.querySelectorAll('[data-needs="xps"]').forEach(b => { b.disabled = !xpsOn; });
   renderFacts();
+  renderFirmwareNotice();
 }
 
 rig.on('ports', renderPorts);
@@ -770,7 +785,7 @@ const xpsPanel = {
 
 // ---------- início ----------
 (async () => {
-  tdata = await loadTones();
+  [tdata, published] = await Promise.all([loadTones(), loadPublished()]);
   xpsPanel.init();
   editor.sources(); editor.renderHeader(); editor.renderControl();
   renderSlots(); renderPorts(); renderState(); paintPads();
