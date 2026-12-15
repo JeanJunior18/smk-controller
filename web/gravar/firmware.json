@@ -1,7 +1,7 @@
 {
-    "version":  "0.8.0",
+    "version":  "0.9.2",
     "model":  "pro",
-    "notes":  "A configuração do XPS-10X agora vem de fábrica e o botão BT fica reservado para o Bluetooth. O pânico passou para o CHORD.",
-    "source":  "smk-controller-0.8.0-fonte.zip",
-    "commit":  "8b91388b8e8009680f451448f79ee4ad48eec439"
+    "notes":  "Bluetooth MIDI no botão BT, com opção de ligar junto com o aparelho no menu GLOBAL.",
+    "source":  "smk-controller-0.9.2-fonte.zip",
+    "commit":  "20f2636cc8cf02ff3be2bcde809ae71c9fb014c5"
 }
