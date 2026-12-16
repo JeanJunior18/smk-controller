@@ -12,7 +12,7 @@ Organiza os presets gravados no SMK-37 (firmware SMK Controller) pela USB.
     python tools/presets.py swap 0 3               # troca dois slots
     python tools/presets.py name 3 "IGREJA"        # renomeia (até 16 letras)
     python tools/presets.py boot 3                 # o slot 3 passa a abrir ao ligar (tira BOOT dos outros)
-    python tools/presets.py factory 1              # grava o preset de fábrica XPS-10X v6 no slot 1
+    python tools/presets.py factory 1              # grava o preset de fábrica Roland XPS no slot 1
     python tools/presets.py clear 4                # esvazia o slot 4 (vira o preset MINIMO, não abre ao ligar)
     python tools/presets.py select 2               # ativa o slot 2 agora
 
@@ -133,7 +133,7 @@ def slot(b, i):
 
 
 def tone_code(msb, lsb, pc):
-    for g, lo, hi in (('B', 65, 66), ('C', 67, 76), ('D', 77, 78)):
+    for g, lo, hi in (('A', 64, 64), ('B', 65, 66), ('C', 67, 76), ('D', 77, 78)):
         if msb == 71 and lo <= lsb <= hi:
             return '%s%04d' % (g, (lsb - lo) * 128 + pc + 1)
     return '-'
@@ -263,7 +263,7 @@ def cmd_factory(smk, a):
         b[OFF_FLAGS] &= ~1
         seal(b)
     smk.write(a.slot, b)
-    print(f'Preset de fábrica XPS-10X v6 no slot {a.slot}.')
+    print(f'Preset de fábrica Roland XPS no slot {a.slot}.')
 
 
 def cmd_clear(smk, a):

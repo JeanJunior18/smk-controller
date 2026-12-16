@@ -103,7 +103,7 @@ int main(void)
       }
       CHECK(!memcmp(ram, smk_default_preset, sizeof ram), "padrão embutido = contrato");
       ctl_view_get(&dv);
-      CHECK(dv.slot == 0 && !strcmp(dv.preset, "XPS-10X v6"), "flash vazia: padrão é o preset 1");
+      CHECK(dv.slot == 0 && !strcmp(dv.preset, "Roland XPS"), "flash vazia: padrão é o preset 1");
       CHECK(!memcmp(flash + CTL_FIRST_SECTOR * 4096, smk_default_preset, SMK_PRESET_SIZE), "flash vazia: padrão gravado no slot 0");
 
       /* Canal mudado no GLOBAL sobrevive a desligar e ligar */
@@ -319,6 +319,15 @@ int main(void)
       CHECK(!strcmp(lv.tone, "C0671") && lv.tone_pad == 8 && lv.tone_msb == 71 && lv.tone_lsb == 72 && lv.tone_pc == 30,
             "tela: tone do learn sem nome mostra código, pad e msb/lsb/pc"); }
 
+    /* Tone do banco A (só no XPS-60): MSB 71, LSB 64 */
+    PRESS(17);
+    ctl_control_event(SMK37_PAD, 7, 100); ctl_control_event(SMK37_PAD, 7, 0);
+    { uint8_t dt[13 + 0x50] = { 0xF0, 0x41, 0x10, 0x01, 0x06, 0x09, 0x12, 0x01, 0x00, 0x07, 0x00 }; struct ctl_view lv;
+      dt[11 + 2] = 71; dt[11 + 3] = 64; dt[11 + 4] = 25; dt[sizeof dt - 1] = 0xF7;
+      CHECK(ctl_sysex(dt, sizeof dt) == 1, "XPS-60: resposta aceita");
+      ctl_poll(); ctl_view_get(&lv);
+      CHECK(!strcmp(lv.tone, "A0026"), "XPS-60: código do banco A na tela"); now_ms += 2000; }
+
     /* XPS não responde e nada foi visto: pisca vermelho, nada é gravado */
     PRESS(17);
     clear(); ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0);
@@ -369,7 +378,7 @@ int main(void)
       write_preset(1, v6, 1); uint8_t sl = 1; cmd(SMK_CMD_SELECT, &sl, 1); }
     struct ctl_view v;
     ctl_view_get(&v);
-    CHECK(!strcmp(v.preset, "XPS-10X v6") && v.slot == 1, "tela: preset");
+    CHECK(!strcmp(v.preset, "Roland XPS") && v.slot == 1, "tela: preset");
     ctl_control_event(SMK37_PAD, 2, 100); ctl_control_event(SMK37_PAD, 2, 0);
     ctl_view_get(&v);
     CHECK(!strcmp(v.tone, "S-Saw Pluck Comp") && !strcmp(v.tone_id, "B0183") && v.tone_part == 7, "tela: tone do pad 3");

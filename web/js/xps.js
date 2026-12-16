@@ -1,7 +1,10 @@
-// Conhecimento do XPS-10X usado pelo site: códigos de tone, CCs com nome, partes.
+// Conhecimento do XPS-10X e do XPS-60 (mesma MIDI) usado pelo site: códigos de tone, CCs com nome, partes.
 
-/** Grupos de tone com Bank MSB 71: código (letra + número) <-> LSB/PC. */
-const GROUPS = [['B', 65, 66], ['C', 67, 76], ['D', 77, 78]];
+/** Modelos que o site conhece. A MIDI não diz qual é: quem escolhe é o usuário. */
+export const MODELS = { xps10x: 'XPS-10X', xps60: 'XPS-60' };
+
+/** Grupos de tone com Bank MSB 71: código (letra + número) <-> LSB/PC. O A só existe no XPS-60. */
+const GROUPS = [['A', 64, 64], ['B', 65, 66], ['C', 67, 76], ['D', 77, 78]];
 
 export function toneCode(msb, lsb, pc) {
   if (msb !== 71) return null;
@@ -11,7 +14,7 @@ export function toneCode(msb, lsb, pc) {
 }
 
 export function parseToneCode(code) {
-  const m = /^\s*([BCD])\s*0*(\d{1,4})\s*$/i.exec(code ?? '');
+  const m = /^\s*([A-D])\s*0*(\d{1,4})\s*$/i.exec(code ?? '');
   if (!m) return null;
   const [g, lo, hi] = GROUPS.find(x => x[0] === m[1].toUpperCase());
   const n = Number(m[2]) - 1;

@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SMK > XPS-10X | Asher Labs</title>
-  <meta name="description" content="Conecte o SMK-37 e o Roland XPS-10X pelo navegador: veja os controles ao vivo, edite os presets da firmware SMK Controller e teste o XPS.">
+  <title>SMK > XPS-10X/60 | Asher Labs</title>
+  <meta name="description" content="Conecte o SMK-37 e o Roland XPS-10X ou XPS-60 pelo navegador: veja os controles ao vivo, edite os presets da firmware SMK Controller e teste o XPS.">
   <meta name="theme-color" content="#050505">
   <link rel="canonical" href="https://asherlabs.com.br/smk-controller/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Asher Labs">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:title" content="SMK Controller">
-  <meta property="og:description" content="Firmware e editor no navegador para o M-VAVE SMK-37 Pro. Configure knobs, faders e pads e controle o Roland XPS-10X. Gratuito.">
+  <meta property="og:description" content="Firmware e editor no navegador para o M-VAVE SMK-37 Pro. Configure knobs, faders e pads e controle o Roland XPS-10X ou XPS-60. Gratuito.">
   <meta property="og:url" content="https://asherlabs.com.br/smk-controller/">
   <meta property="og:image" content="https://www.asherlabs.com.br/smk-controller/img/compartilhar.png">
   <meta property="og:image:width" content="1200">
@@ -30,7 +30,7 @@
       <img src="img/flask.svg" alt="" width="28" height="28">
       <span>Asher Labs</span>
     </a>
-    <h1>SMK <span aria-hidden="true">›</span> XPS-10X</h1>
+    <h1>SMK <span aria-hidden="true">›</span> XPS-10X/60</h1>
     <div class="links" id="links">
       <span class="link" id="link-smk"><i></i>SMK</span>
       <span class="link" id="link-xps"><i></i>XPS</span>
@@ -51,7 +51,7 @@
       </div>
       <figure class="instrument xps">
         <svg id="xps" role="img" aria-label="Roland XPS-10X"></svg>
-        <figcaption><strong>XPS-10X</strong> <span id="xps-caption">desconectado</span></figcaption>
+        <figcaption><label class="model">Seu teclado <select id="xps-model"></select></label> <span id="xps-caption">desconectado</span></figcaption>
       </figure>
     </section>
 
@@ -154,6 +154,7 @@
   </main>
 
   <footer class="foot">
+    <p>Funciona com o Roland XPS-10X e com o XPS-60, que usam a mesma MIDI. O XPS-60 tem 26 tones a mais: escolha o seu teclado embaixo do desenho.</p>
     <p>Firmware SMK Controller, de código aberto (GPLv3) sobre a base da M-VAVE. O site funciona no Chrome e no Edge, que têm Web MIDI.</p>
     <button type="button" class="coffee" id="pix-copy" data-track="pix-copiar" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
   </footer>

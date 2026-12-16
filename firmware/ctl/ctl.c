@@ -145,7 +145,8 @@ SMK_SIZE static void tone_code(uint8_t msb, uint8_t lsb, uint8_t pc, char *out)
 {
     char g = 0; unsigned base = 0;
     if (msb == 71) {
-        if (lsb >= 65 && lsb <= 66) { g = 'B'; base = 65; }
+        if (lsb == 64) { g = 'A'; base = 64; }                 /* só no XPS-60 */
+        else if (lsb >= 65 && lsb <= 66) { g = 'B'; base = 65; }
         else if (lsb >= 67 && lsb <= 76) { g = 'C'; base = 67; }
         else if (lsb >= 77 && lsb <= 78) { g = 'D'; base = 77; }
     }
@@ -166,7 +167,7 @@ SMK_SIZE static void view_tone(const uint8_t *s, unsigned pad)
     put_str(view.tone, sizeof view.tone, (const char *)s + SMK_S_TMPL, len);
     tone_code(s[SMK_S_BANK_MSB], s[SMK_S_BANK_LSB], s[SMK_S_PARAM], view.tone_id);
     if (!view.tone[0]) {
-        /* sem nome (gravado pelo learn): código do XPS, ou "PAD n" se o banco não for B/C/D */
+        /* sem nome (gravado pelo learn): código do XPS, ou "PAD n" se o banco não for A/B/C/D */
         if (view.tone_id[0] != '-') put_str(view.tone, sizeof view.tone, view.tone_id, 8);
         else { put_str(view.tone, sizeof view.tone, "PAD ", 4); put_num(view.tone + 4, (int)pad + 1); }
     }

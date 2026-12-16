@@ -163,7 +163,7 @@ def gen_vectors(preset, preset_bytes):
 if __name__ == "__main__":
     preset = xps_v3.build()
     pb = R.encode_preset(preset)
-    assert R.decode_preset(pb)["name"].startswith("XPS-10X")
+    assert R.decode_preset(pb)["name"].startswith("Roland XPS")
     gen_c(); gen_default(pb); gen_js(pb); gen_vectors(preset, pb)
     w("web/profiles/xps10x_tones.json", open(os.path.join(ROOT, "contract/profiles/xps10x_tones.json"), encoding="utf-8").read())
     print("preset: %d bytes, %d chunks, %d slots" % (PRESET_SIZE, N_CHUNKS, N_SLOTS))

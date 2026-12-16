@@ -126,7 +126,7 @@ void ctl_screen_page(void)
         paint_fill(0, 0, 240, 240, BACK);
         ctl_logo(56, 18, ctl_logo64, 64, 2);
         ctl_text_center(158, "ASHER LABS", 3, TEXT, BACK);
-        ctl_text_center(190, "SMK  >  XPS-10X", 1, ACCENT, BACK);
+        ctl_text_center(190, "SMK  >  XPS-10X/60", 1, ACCENT, BACK);
         ctl_text_center(208, CTL_VERSION, 1, DIM, BACK);
         return;
     }
@@ -134,7 +134,7 @@ void ctl_screen_page(void)
         paint_fill(0, 0, 240, 40, BACK);
         ctl_logo(4, 4, ctl_logo32, 32, 1);
         text(42, 7, "ASHER LABS", 2, TEXT, BACK);
-        text(42, 26, "SMK > XPS-10X", 1, ACCENT, BACK);
+        text(42, 26, "SMK > XPS-10X/60", 1, ACCENT, BACK);
         ctl_text_right(234, 26, CTL_VERSION, 1, DIM, BACK);
     }
     if (m & 2) {

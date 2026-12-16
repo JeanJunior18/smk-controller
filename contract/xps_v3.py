@@ -1,4 +1,4 @@
-"""Preset padrão: setup XPS-10X v6 (14 timbres da lista; funções nos botões) (ver claude/setup-smk37-xps10x.md)."""
+"""Preset padrão: setup Roland XPS (14 timbres da lista; funções nos botões) (ver claude/setup-smk37-xps10x.md)."""
 from contract import *
 from reference import empty_slot
 import json, os
@@ -83,5 +83,5 @@ def build():
     put("MOD", 0, cc(CH_KEY, 1))
     put("PEDAL", 0, cc(CH_KEY, 64, MODE["MOMENTARY"]))
 
-    return dict(name="XPS-10X v6", flags=PRESET_FLAG["BOOT"] | PRESET_FLAG["CH_FOLLOW"], key_ch=CH7, vel_curve=VEL_CURVE["LINEAR"],
+    return dict(name="Roland XPS", flags=PRESET_FLAG["BOOT"] | PRESET_FLAG["CH_FOLLOW"], key_ch=CH7, vel_curve=VEL_CURVE["LINEAR"],
                 vel_fixed=100, octave=0, transpose=0, slots=slots)

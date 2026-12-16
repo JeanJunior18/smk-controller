@@ -1,4 +1,4 @@
-// Desenho do SMK-37 e do XPS-10X em SVG, com controles que reagem ao que chega pela MIDI.
+// Desenho do SMK-37 e do XPS em SVG, com controles que reagem ao que chega pela MIDI.
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => {
   const e = document.createElementNS(NS, tag);
@@ -178,7 +178,8 @@ export class XpsDrawing {
     const g = el('g', {}, svg);
     el('rect', { x: 1, y: 56, width: 758, height: 243, rx: 12, class: 'body xps' }, g);
     el('rect', { x: 1, y: 56, width: 758, height: 4, class: 'xps-line' }, g);
-    el('text', { x: 742, y: 84, class: 'xps-brand' }, g).textContent = 'XPS-10X';
+    this.svg = svg;
+    this.brand = el('text', { x: 742, y: 84, class: 'xps-brand' }, g);
     el('text', { x: 742, y: 98, class: 'xps-sub' }, g).textContent = 'Roland';
     // sliders (SOUND MODIFY)
     this.sliders = Array.from({ length: 4 }, (_, i) => {
@@ -195,7 +196,13 @@ export class XpsDrawing {
     this.toneBtns = Array.from({ length: 8 }, (_, i) =>
       el('rect', { x: 540 + (i % 4) * 30, y: 72 + Math.floor(i / 4) * 30, width: 24, height: 22, rx: 3, class: 'xps-btn' }, g));
     this.keys = keyboard(el('g', { class: 'keys' }, g), 20, 150, 720, 140, 36, 61);
-    this.setDisplay('XPS-10X', 'aguardando');
+    this.setModel('XPS-10X');
+  }
+
+  setModel(name) {
+    this.brand.textContent = name;
+    this.svg.setAttribute('aria-label', `Roland ${name}`);
+    this.setDisplay(name, 'aguardando');
   }
 
   setDisplay(a, b) { this.line1.textContent = a ?? ''; this.line2.textContent = b ?? ''; }

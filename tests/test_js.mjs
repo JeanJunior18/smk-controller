@@ -1,6 +1,7 @@
 // node tests/test_js.mjs
 import { readFileSync } from 'node:fs';
 import * as S from '../web/contract/smk_contract.js';
+import { toneCode, parseToneCode } from '../web/js/xps.js';
 import { compareVersions, firmwareNotice } from '../web/js/firmware.js';
 
 const V = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
@@ -17,7 +18,7 @@ V.pack.forEach((p, i) => {
 V.templates.forEach((t, i) => check(eq(S.renderTemplate(t.tmpl, t.value, t.ch), t.out), 'template ' + i));
 
 const preset = S.decodePreset(V.preset);
-check(preset.name.startsWith('XPS-10X'), 'nome');
+check(preset.name.startsWith('Roland XPS'), 'nome');
 check(eq(S.encodePreset(preset), V.preset), 'roundtrip do preset');
 check(eq(C.DEFAULT_PRESET, V.preset), 'preset padrão');
 
@@ -45,6 +46,12 @@ S.followKeys(old);
 check(old.flags === 5 && [0, 24, 25, 65].every(i => old.slots[i].ch === C.CH_KEY) && old.slots[26].ch === 9 && old.slots[10].ch === 6, 'followKeys');
 old.slots[0].ch = 6; S.followKeys(old);
 check(old.slots[0].ch === 6, 'canal fixo escolhido depois é respeitado');
+
+// tones: toda a lista dos dois modelos vai e volta pelo código; o XPS-60 só acrescenta o banco A
+const tonesOf = f => JSON.parse(readFileSync(new URL(`../web/profiles/${f}_soundlist.json`, import.meta.url))).tones;
+const common = tonesOf('xps10x'), only60 = tonesOf('xps60');
+check(common.length === 1618 && only60.length === 26 && only60.every(t => t.id[0] === 'A') && common.every(t => t.id[0] !== 'A'), 'listas');
+check([...common, ...only60].every(t => { const p = parseToneCode(t.id); return toneCode(t.msb, t.lsb, t.pc) === t.id && p.lsb === t.lsb && p.pc === t.pc; }), 'código dos tones');
 
 // aviso de firmware
 const pub = { version: '0.7.1' }, fw = (v, model = C.MODEL.PRO) => ({ fw: v, model });

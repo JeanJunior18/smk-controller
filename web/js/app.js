@@ -1,10 +1,10 @@
-// SMK > XPS-10X: conexão, palco ao vivo, monitor, editor de preset, slots e teste do XPS.
+// SMK > XPS-10X/60: conexão, palco ao vivo, monitor, editor de preset, slots e teste do XPS.
 import { C, decodePreset, encodePreset, emptySlot, followKeys } from '../contract/smk_contract.js';
 import { Rig, dt1, rq1, XPS_ADDR } from './midi.js';
 import { SmkDrawing, XpsDrawing, SMK_BUTTONS } from './instruments.js';
 import { loadPublished, firmwareNotice } from './firmware.js';
 import { loadTones, toneBrowser } from './tonebrowser.js';
-import { toneCode, parseToneCode, ccName, CC_NAMES, PARTS, noteName, describe, hex } from './xps.js';
+import { MODELS, toneCode, parseToneCode, ccName, CC_NAMES, PARTS, noteName, describe, hex } from './xps.js';
 
 const $ = s => document.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -27,7 +27,8 @@ const IDX = { KNOB: 0, FADER: 16, PAD: 24, PITCH: 56, MOD: 57, PEDAL: 58, PRESSU
 const ARP_MODES = ['UP', 'DOWN', 'UP&DOWN', 'RANDOM', 'Ordem tocada'];
 const ARP_DIVS = ['1/4', '1/8', '1/8T', '1/16', '1/16T', '1/32'];
 const CURVES = ['Normal', 'Leve', 'Pesado', 'Fixa'];   // leve: toque leve soa mais; pesado: pede mais força
-let tdata = { tones: [], suggestions: [], byId: new Map(), cats: [] };   // lista oficial + sugestões
+const CODE_HELP = 'Código no formato B0001 a D0256. No XPS-60, também A0001 a A0026.';
+let tdata = { model: 'xps10x', tones: [], suggestions: [], byId: new Map(), cats: [] };   // lista oficial + sugestões
 
 // ---------- avisos ----------
 let toastTimer;
@@ -256,7 +257,7 @@ const editor = {
 
   sources() {
     const sel = $('#ed-source'), cur = sel.value;
-    const opts = [h('option', { value: 'factory' }, 'Novo a partir do XPS-10X v6 (fábrica)'), h('option', { value: 'minimal' }, 'Novo, só teclas e rodas')];
+    const opts = [h('option', { value: 'factory' }, 'Novo a partir do preset padrão'), h('option', { value: 'minimal' }, 'Novo, só teclas e rodas')];
     if (rig.info) {
       opts.unshift(h('option', { value: 'active' }, 'O que está ativo no SMK'));
       for (let i = 0; i < C.PRESET_SLOTS; i++) opts.push(h('option', { value: String(i) }, `Slot ${i + 1}${slotCache[i] ? ' · ' + slotCache[i].name : ''}`));
@@ -503,7 +504,7 @@ const editor = {
       h('p', { class: 'wide' }, rig.xpsOut ? 'Escolher um tone também troca no XPS, para você ouvir antes de salvar.' : 'Com o XPS conectado, escolher um tone também troca no XPS para você ouvir.'),
       h('label', {}, 'Código', h('input', { value: code, placeholder: 'C0784', size: 6, onchange: e => {
         const c = parseToneCode(e.target.value);
-        if (!c) { fail(Error('Código no formato B0001 a D0256.')); return; }
+        if (!c) { fail(Error(CODE_HELP)); return; }
         Object.assign(slot, { bank_msb: c.msb, bank_lsb: c.lsb, param: c.pc }); this.renderControl();
       } })),
       h('label', {}, 'Nome na tela', h('input', { value: name, maxlength: 16, onchange: e => setName(e.target.value) })),
@@ -735,7 +736,7 @@ const xpsPanel = {
   pending: null, last: {}, browser: null,
   init() {
     $('#x-part').replaceChildren(...Array.from({ length: 16 }, (_, i) => h('option', { value: i, selected: i === 6 }, `Parte ${i + 1}`)));
-    this.browser = toneBrowser($('#x-tones'), tdata, { actionLabel: 'Trocar no XPS', current: () => this.last[$('#x-part').value], onPick: t => this.tone(t) });
+    this.tones();
     $('#x-part').onchange = () => this.browser.render();
     const sliders = [
       ['Delay geral', v => rig.sendXps(dt1(XPS_ADDR.delay, [v]))],
@@ -749,7 +750,7 @@ const xpsPanel = {
         try { send(Number(e.target.value)); } catch (err) { fail(err); }
       } }));
     }));
-    $('#x-send').onclick = () => { const c = parseToneCode($('#x-code').value); if (!c) return fail(Error('Código no formato B0001 a D0256.')); this.tone({ ...c, id: $('#x-code').value.toUpperCase() }); };
+    $('#x-send').onclick = () => { const c = parseToneCode($('#x-code').value); if (!c) return fail(Error(CODE_HELP)); this.tone({ ...c, id: $('#x-code').value.toUpperCase() }); };
     $('#x-read').onclick = () => {
       const p = Number($('#x-part').value) + 1;
       try { rig.sendXps(rq1(XPS_ADDR.part(p), [0, 0, 0, 0x50])); this.pending = p; setTimeout(() => { if (this.pending === p) { this.pending = null; fail(Error('O XPS não respondeu. Confira a porta de entrada do XPS.')); } }, 1200); } catch (e) { fail(e); }
@@ -766,6 +767,9 @@ const xpsPanel = {
     };
     ['#x-send', '#x-read', '#x-note', '#x-panic'].forEach(s => $(s).setAttribute('data-needs', 'xps'));
   },
+  tones() {
+    this.browser = toneBrowser($('#x-tones'), tdata, { actionLabel: 'Trocar no XPS', current: () => this.last[$('#x-part').value], onPick: t => this.tone(t) });
+  },
   tone(t) {
     const ch = Number($('#x-part').value);
     try {
@@ -778,18 +782,32 @@ const xpsPanel = {
     const msb = d[13], lsb = d[14], pc = d[15], code = toneCode(msb, lsb, pc), t = tdata.byId.get(code);
     $('#x-code').value = code ?? '';
     if (code) { this.last[this.pending - 1] = code; this.browser?.render(); }
-    toast(`Parte ${this.pending}: ${t?.name ?? code ?? 'tone fora dos grupos B/C/D'} (${msb}/${lsb}/${pc})`);
+    toast(`Parte ${this.pending}: ${t?.name ?? code ?? 'tone fora dos grupos A/B/C/D'} (${msb}/${lsb}/${pc})`);
     this.pending = null;
   },
 };
 
+// ---------- modelo do XPS (escolha do usuário, guardada neste navegador) ----------
+const MODEL_KEY = 'smk-xps-model';
+const savedModel = () => { try { const m = localStorage.getItem(MODEL_KEY); return Object.hasOwn(MODELS, m) ? m : 'xps10x'; } catch { return 'xps10x'; } };
+$('#xps-model').replaceChildren(...Object.entries(MODELS).map(([id, name]) => h('option', { value: id }, name)));
+$('#xps-model').value = savedModel();
+xps.setModel(MODELS[savedModel()]);
+$('#xps-model').onchange = async e => {
+  const model = e.target.value;
+  try { localStorage.setItem(MODEL_KEY, model); } catch {}
+  xps.setModel(MODELS[model]);
+  tdata = await loadTones(model);
+  xpsPanel.tones(); editor.renderControl();
+};
+
 // ---------- início ----------
 (async () => {
-  [tdata, published] = await Promise.all([loadTones(), loadPublished()]);
+  [tdata, published] = await Promise.all([loadTones($('#xps-model').value), loadPublished()]);
   xpsPanel.init();
   editor.sources(); editor.renderHeader(); editor.renderControl();
   renderSlots(); renderPorts(); renderState(); paintPads();
-  smk.setScreen('SMK > XPS-10X', 'aguardando');
+  smk.setScreen('XPS-10X/60', 'aguardando');
   ['#ed-pull', '#ed-live', '#ed-store', '#sl-refresh', '#sl-backup'].forEach(s => $(s).setAttribute('data-needs', 'smk'));
   renderState();
   if (!rig.supported) {

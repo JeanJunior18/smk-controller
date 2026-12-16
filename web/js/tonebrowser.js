@@ -1,25 +1,30 @@
-// Navegador de tones do XPS-10X: sugestões em destaque + busca na lista oficial (Sound List da Roland).
+// Navegador de tones do XPS: sugestões em destaque + busca na lista oficial (Sound List da Roland).
+import { MODELS } from './xps.js';
+
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const MAX = 120;
 
-let cache = null;
-/** Carrega a lista oficial e as sugestões (uma vez). */
-export async function loadTones() {
-  if (cache) return cache;
+let files = null;
+/**
+ * Lista oficial do modelo ('xps10x' ou 'xps60') e as sugestões. O XPS-60 tem tudo do XPS-10X mais o banco A.
+ * byId conhece os tones dos dois: um preset feito para o XPS-60 mostra os nomes mesmo com o XPS-10X escolhido.
+ */
+export async function loadTones(model = 'xps10x') {
   const get = async url => { try { return await (await fetch(url)).json(); } catch { return null; } };
-  const [all, fav] = await Promise.all([get('profiles/xps10x_soundlist.json'), get('profiles/xps10x_tones.json')]);
+  files ??= Promise.all([get('profiles/xps10x_soundlist.json'), get('profiles/xps10x_tones.json'), get('profiles/xps60_soundlist.json')]);
+  const [common, fav, only60] = await files;
   const suggestions = fav?.tones ?? [];
   const favById = new Map(suggestions.map(t => [t.id, t]));
-  const tones = (all?.tones ?? suggestions).map(t => {
+  const known = [...(only60?.tones ?? []).map(t => ({ ...t, only60: true })), ...(common?.tones ?? suggestions)].map(t => {
     const f = favById.get(t.id);
     return { ...t, fav: !!f, color: f?.color, key: norm(`${t.id} ${t.name} ${t.cat ?? ''}`) };
   });
-  const byId = new Map(tones.map(t => [t.id, t]));
+  const byId = new Map(known.map(t => [t.id, t]));
   // sugestão que não esteja na lista oficial continua aparecendo
-  for (const s of suggestions) if (!byId.has(s.id)) { const t = { ...s, fav: true, key: norm(`${s.id} ${s.name}`) }; tones.push(t); byId.set(s.id, t); }
+  for (const s of suggestions) if (!byId.has(s.id)) { const t = { ...s, fav: true, key: norm(`${s.id} ${s.name}`) }; known.push(t); byId.set(s.id, t); }
+  const tones = known.filter(t => !t.only60 || model === 'xps60');
   const cats = [...new Set(tones.map(t => t.cat).filter(Boolean))];
-  cache = { tones, suggestions: suggestions.map(s => byId.get(s.id)), byId, cats };
-  return cache;
+  return { model, tones, suggestions: suggestions.map(s => byId.get(s.id)), byId, cats };
 }
 
 const h = (tag, attrs = {}, ...kids) => {
@@ -74,7 +79,7 @@ export function toneBrowser(root, data, { onPick, current = () => null, compact 
     list.replaceChildren(...hits.slice(0, MAX).map(item));
     count.textContent = query || cat
       ? (hits.length ? `${hits.length} ${hits.length === 1 ? 'tone' : 'tones'}${hits.length > MAX ? `, mostrando os ${MAX} primeiros` : ''}` : 'Nenhum tone com esse nome ou código.')
-      : `${data.tones.length} tones na lista oficial. Busque por nome, código (C0784) ou categoria.`;
+      : `${data.tones.length} tones na lista oficial do ${MODELS[data.model]}. Busque por nome, código (C0784) ou categoria.`;
     list.hidden = !(query || cat);
     const y = state.scroll;
     requestAnimationFrame(() => { list.scrollTop = y; });

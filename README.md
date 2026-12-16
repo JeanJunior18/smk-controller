@@ -1,6 +1,6 @@
 # SMK-37 Controller
 
-Firmware de controlador para o M-VAVE SMK-37 Pro/Elite (base: `m-vave/smk37_open`), com um site de configuração. O foco inicial é o Roland XPS-10X, mas a firmware é genérica.
+Firmware de controlador para o M-VAVE SMK-37 Pro/Elite (base: `m-vave/smk37_open`), com um site de configuração. O foco inicial é o Roland XPS-10X e o XPS-60 (mesma MIDI; o XPS-60 tem o banco de tones A a mais), mas a firmware é genérica.
 
 ```
 contract/   FONTE ÚNICA do contrato (Python) + gerador + referência + preset XPS v3
