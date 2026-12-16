@@ -57,6 +57,10 @@ MODE = {
 }
 
 FLAG = {"INVERT": 0x01, "PICKUP": 0x02}
+# Flags do preset. CH_FOLLOW: pads, knobs (banco 1) e botões já foram ligados ao canal das teclas. Sem ela (presets até a 0.9.2),
+# firmware e site trocam por CH_KEY, ao carregar, os que estão no canal das teclas ou no antigo padrão (CH_LEGACY).
+PRESET_FLAG = {"BOOT": 0x01, "CH_FOLLOW": 0x04}   # 0x02: usada só na 0.9.3 de teste, sem os botões
+CH_LEGACY = 6        # canal 7, fixo no preset padrão até a 0.9.2
 
 EVENT_BUTTON_BASE = 0x48   # EVENT de botão físico: 0x48 + id (0..17) = 72..89. Acima dos slots (0..66) e abaixo de EVENT_KEY
 EVENT_KEY = 0x60           # EVENT de tecla: index 0x60, value = id da tecla (0..36)

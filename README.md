@@ -51,7 +51,7 @@ A firmware não conhece nenhum teclado de destino. Cada controle físico tem um 
 |---|---|
 | kind | OFF, CC, NOTE, PROGRAM, PITCHBEND, CHAN_PRESSURE, TEMPLATE |
 | mode | ABS (knob/fader), MOMENTARY, TOGGLE, CYCLE (steps), TRIGGER |
-| ch | 0–15, ou `0x10` = segue o canal das teclas |
+| ch | 0–15, ou `0x10` = segue o canal das teclas (padrão nos pads, nos botões e no banco 1 dos knobs) |
 | param, min, max | CC/nota/programa e faixa de valor |
 | flags | INVERT, PICKUP |
 | bank_msb/lsb | para PROGRAM (`0x80` = não envia) |

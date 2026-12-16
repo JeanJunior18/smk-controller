@@ -48,9 +48,9 @@ def build():
     slots = [empty_slot() for _ in range(N_SLOTS)]
     put = lambda name, i, s: slots.__setitem__(control_index(name, i), s)
 
-    # Knobs banco 1 — lead (ch7)
+    # Knobs banco 1 — a parte que as teclas tocam
     for i, n in enumerate([74, 71, 73, 72, 91, 93, 5, 10]):
-        put("KNOB", i, cc(CH7, n))
+        put("KNOB", i, cc(CH_KEY, n))
     # Knobs banco 2 — delay (K1-4) e reverb (K5-8) por camada
     for i, ch in enumerate([CH5, CH6, CH7, CH10]):
         put("KNOB", 8 + i, cc(ch, 93))
@@ -67,21 +67,21 @@ def build():
     # O resto fica vazio/apagado até gravar pelo learn (SEQ REC + pad).
     for t in TONES:
         for bank, pad in t["pads"]:      # o mesmo timbre pode estar em mais de um pad; lista vazia = só sugestão
-            put("PAD", (bank - 1) * 16 + pad - 1, program(CH7, t["msb"], t["lsb"], t["pc"], tuple(t["color"]), t["name"]))
+            put("PAD", (bank - 1) * 16 + pad - 1, program(CH_KEY, t["msb"], t["lsb"], t["pc"], tuple(t["color"]), t["name"]))
 
     # Botões livres. ARP fica vazio (= arpejador); o BT é fixo (Bluetooth).
     panic = [TOKEN["STATUS_CH"], 0xB0, 64, 0, TOKEN["STATUS_CH"], 0xB0, 123, 0]
     b = empty_slot()
-    b.update(kind=KIND["TEMPLATE"], mode=MODE["TRIGGER"], ch=CH7, max=127,
+    b.update(kind=KIND["TEMPLATE"], mode=MODE["TRIGGER"], ch=CH_KEY, max=127,
              tmpl_len=len(panic), tmpl=panic + [0] * (TMPL_MAX - len(panic)))
     put("BUTTON", BUTTON_NAMES.index("CHORD"), b)                               # pânico
-    put("BUTTON", BUTTON_NAMES.index("PARAM"), cc(CH7, 64, MODE["TOGGLE"]))     # sustain travado
-    put("BUTTON", BUTTON_NAMES.index("FX"), cc(CH7, 65, MODE["TOGGLE"]))        # portamento
+    put("BUTTON", BUTTON_NAMES.index("PARAM"), cc(CH_KEY, 64, MODE["TOGGLE"]))     # sustain travado
+    put("BUTTON", BUTTON_NAMES.index("FX"), cc(CH_KEY, 65, MODE["TOGGLE"]))        # portamento
 
     pb = empty_slot(); pb.update(kind=KIND["PITCHBEND"], ch=CH_KEY)
     put("PITCH", 0, pb)
     put("MOD", 0, cc(CH_KEY, 1))
     put("PEDAL", 0, cc(CH_KEY, 64, MODE["MOMENTARY"]))
 
-    return dict(name="XPS-10X v6", flags=1, key_ch=CH7, vel_curve=VEL_CURVE["LINEAR"],
+    return dict(name="XPS-10X v6", flags=PRESET_FLAG["BOOT"] | PRESET_FLAG["CH_FOLLOW"], key_ch=CH7, vel_curve=VEL_CURVE["LINEAR"],
                 vel_fixed=100, octave=0, transpose=0, slots=slots)

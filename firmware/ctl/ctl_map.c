@@ -310,6 +310,16 @@ int ctl_map_slot_on(const struct ctl_map *m, unsigned idx)
     return idx < SMK_N_SLOTS ? (int)BIT_GET(m->on, idx) : 0;
 }
 
+SMK_SIZE void ctl_map_release_toggles(struct ctl_map *m)
+{
+    for (unsigned i = 0; i < SMK_N_SLOTS; ++i) {
+        const uint8_t *s = slot_ptr(m, i);
+        if (!BIT_GET(m->on, i) || s[SMK_S_KIND] != SMK_KIND_CC || s[SMK_S_MODE] != SMK_MODE_TOGGLE || s[SMK_S_CH] != SMK_CH_KEY) continue;
+        BIT_SET(m->on, i, 0);
+        send_slot(m, i, s[SMK_S_MIN]);
+    }
+}
+
 SMK_SIZE void ctl_map_set_bank(struct ctl_map *m, unsigned which, unsigned bank)
 {
     if (which > CTL_BANK_PAD || bank > 1 || m->bank[which] == bank) return;

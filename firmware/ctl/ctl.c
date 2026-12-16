@@ -21,7 +21,6 @@
 enum { BTN_KNOB_BANK = 0, BTN_FADER_BANK = 1, BTN_PREV = 2, BTN_NEXT = 3, BTN_OCT_DOWN = 4,
        BTN_OCT_UP = 5, BTN_GLOBAL = 10, BTN_BT = 11, BTN_PATCH = 12, BTN_SEQ = 15, BTN_SEQ_PLAY = 16, BTN_SEQ_REC = 17, BTN_COUNT = 18,
        BTN_SHIFT = BTN_KNOB_BANK };
-enum { PRESET_FLAG_BOOT = 0x01 };
 
 static uint8_t active[SMK_PRESET_SIZE];
 static uint8_t scratch[SMK_PRESET_SIZE];      /* um só buffer temporário (task de controle) */
@@ -66,11 +65,11 @@ static uint8_t wseen, cal_state, cal_save;      /* cal_state: 0 nada, 1 solte as
 
 /* Último timbre anunciado pelo XPS (Bank Select + Program Change). Escrito na task de
  * roteamento, lido na de controle: bytes isolados, sem necessidade de trava. */
-static volatile uint8_t cap_ok, cap_ch, cap_msb = SMK_NO_BANK, cap_lsb = SMK_NO_BANK, cap_pc;
+static volatile uint8_t cap_ok, cap_msb = SMK_NO_BANK, cap_lsb = SMK_NO_BANK, cap_pc;
 static uint8_t pend_msb = SMK_NO_BANK, pend_lsb = SMK_NO_BANK;
 
 /* Learn por pedido ao XPS: RQ1 do bloco "Scene Part" da parte das teclas (01 00 0p 00, 0x50 bytes).
- * Resposta DT1: +0x02 MSB, +0x03 LSB, +0x04 PC do tone, +0x4D canal de recepção da parte. */
+ * Resposta DT1: +0x02 MSB, +0x03 LSB, +0x04 PC do tone. */
 enum { XPS_DEV = 0x10, PART_BLOCK = 0x50, LEARN_TIMEOUT_MS = 800, FLASH_MS = 1000 };
 static uint8_t learn_pad_pending = 0xFF, learn_part, flash_pad = 0xFF;
 static uint32_t learn_since, flash_until, flash_color;
@@ -171,7 +170,7 @@ SMK_SIZE static void view_tone(const uint8_t *s, unsigned pad)
         if (view.tone_id[0] != '-') put_str(view.tone, sizeof view.tone, view.tone_id, 8);
         else { put_str(view.tone, sizeof view.tone, "PAD ", 4); put_num(view.tone + 4, (int)pad + 1); }
     }
-    view.tone_part = (uint8_t)((s[SMK_S_CH] & 0x0F) + 1);
+    view.tone_part = (uint8_t)((s[SMK_S_CH] == SMK_CH_KEY ? ctl_map_key_ch(&map) : s[SMK_S_CH] & 0x0Fu) + 1);
     touch();
 }
 
@@ -342,11 +341,29 @@ SMK_SIZE static void arp_load(void)
     arp.gate = (uint8_t)(g >= 10 && g <= 100 ? g : 75);
 }
 
+/* Presets até a 0.9.2 fixavam o canal 7 nos pads, knobs e botões: passam a seguir as teclas (uma vez; a flag marca).
+ * O banco 2 dos knobs é por parte e fica como está. Só na RAM: vai para a flash quando o preset for salvo. */
+SMK_SIZE static void follow_keys(void)
+{
+    if (active[SMK_P_FLAGS] & SMK_PFLAG_CH_FOLLOW) return;
+    unsigned key = active[SMK_P_KEY_CH] & 0x0F;
+    for (unsigned i = 0; i < SMK_N_SLOTS; ++i) {
+        uint8_t *ch = active + SMK_SLOTS_OFFSET + i * SMK_SLOT_SIZE + SMK_S_CH;
+        int pad = i >= SMK_IDX_PAD && i < SMK_IDX_PAD + SMK_COUNT_PAD;
+        int knob = i >= SMK_IDX_KNOB && i < SMK_IDX_KNOB + CTL_KNOBS;
+        int button = i >= SMK_IDX_BUTTON && i < SMK_IDX_BUTTON + SMK_COUNT_BUTTON;
+        if ((pad || knob || button) && (*ch == key || *ch == SMK_CH_LEGACY)) *ch = SMK_CH_KEY;
+    }
+    active[SMK_P_FLAGS] |= SMK_PFLAG_CH_FOLLOW;
+    smk_preset_seal(active);
+}
+
 SMK_SIZE static void activate(const uint8_t *preset, unsigned slot)
 {
     global_dirty = 0;
     view.tone_pad = 0; view.tone_part = 0;
     if (preset != active) memcpy(active, preset, SMK_PRESET_SIZE);
+    follow_keys();
     current = (uint8_t)slot;
     ctl_map_load(&map, active);
     arp_load();
@@ -356,7 +373,16 @@ SMK_SIZE static void activate(const uint8_t *preset, unsigned slot)
     touch();
 }
 
-/* Boot: primeiro preset marcado BOOT; senão o slot 0; senão o padrão embutido. */
+/* Nenhum preset na flash: o padrão embutido vira o preset 1. Se o slot 0 não puder ser lido ou tiver um preset nosso
+ * que esta versão não abre, não apaga: fica só na RAM (0x7F) até o usuário salvar. */
+SMK_SIZE static unsigned install_default(void)
+{
+    uint8_t m[4];
+    if (fm1_flash_read(slot_offset(0), m, sizeof m) || !memcmp(m, "SMKC", 4)) return 0x7F;
+    return flash_store(0, active) == SMK_ERR_OK ? 0 : 0x7F;
+}
+
+/* Boot: primeiro preset marcado BOOT; senão o primeiro válido; senão instala o padrão embutido. */
 SMK_SIZE static void boot_load(void)
 {
     device_load();
@@ -364,11 +390,11 @@ SMK_SIZE static void boot_load(void)
     int first_valid = -1;
     for (unsigned s = 0; s < SMK_PRESET_SLOTS; ++s) {
         if (flash_load(s, tmp) != SMK_ERR_OK) continue;
-        if (tmp[SMK_P_FLAGS] & PRESET_FLAG_BOOT) { activate(tmp, s); return; }
+        if (tmp[SMK_P_FLAGS] & SMK_PFLAG_BOOT) { activate(tmp, s); return; }
         if (first_valid < 0) first_valid = (int)s;
     }
     if (first_valid >= 0 && flash_load((unsigned)first_valid, tmp) == SMK_ERR_OK) activate(tmp, (unsigned)first_valid);
-    else activate(active, 0x7F);
+    else activate(active, install_default());
 }
 
 /* ---------- protocolo ---------- */
@@ -460,7 +486,7 @@ SMK_SIZE static void handle(uint8_t cmd, const uint8_t *pl, size_t n)
 }
 
 /* ---------- modo ---------- */
-/* Configuração padrão (contract/xps_v3.py), usada quando a flash não tem nenhum preset. */
+/* Configuração padrão (contract/xps_v3.py), gravada no preset 1 quando a flash não tem nenhum. */
 SMK_SIZE static void default_preset(uint8_t *p)
 {
     memset(p, 0, SMK_PRESET_SIZE);
@@ -514,7 +540,7 @@ SMK_SIZE static void pad_flash(unsigned id, uint32_t color)
 }
 
 /* Grava o tone no pad (banco atual), salva o preset e confirma piscando em branco. */
-SMK_SIZE static void learn_assign(unsigned id, uint8_t ch, uint8_t msb, uint8_t lsb, uint8_t pc)
+SMK_SIZE static void learn_assign(unsigned id, uint8_t msb, uint8_t lsb, uint8_t pc)
 {
     unsigned idx = SMK_IDX_PAD + ctl_map_bank(&map, CTL_BANK_PAD) * CTL_PADS + id;
     uint8_t *s = active + SMK_SLOTS_OFFSET + idx * SMK_SLOT_SIZE;
@@ -525,7 +551,7 @@ SMK_SIZE static void learn_assign(unsigned id, uint8_t ch, uint8_t msb, uint8_t 
     }
     s[SMK_S_KIND] = SMK_KIND_PROGRAM;
     s[SMK_S_MODE] = SMK_MODE_TRIGGER;
-    s[SMK_S_CH] = ch & 0x0F;
+    s[SMK_S_CH] = SMK_CH_KEY;
     s[SMK_S_PARAM] = pc & 0x7F;
     s[SMK_S_BANK_MSB] = msb;
     s[SMK_S_BANK_LSB] = lsb;
@@ -575,9 +601,9 @@ SMK_SIZE static void learn_finish(const uint8_t *f)
     learn_armed = 0;
     if (f) {
         const uint8_t *d = f + 11;
-        learn_assign(id, d[0x4D], d[0x02], d[0x03], d[0x04]);
+        learn_assign(id, d[0x02], d[0x03], d[0x04]);
     } else if (cap_ok) {
-        learn_assign(id, cap_ch, cap_msb, cap_lsb, cap_pc);   /* XPS não respondeu: último PC visto */
+        learn_assign(id, cap_msb, cap_lsb, cap_pc);   /* XPS não respondeu: último PC visto */
     } else {
         pad_flash(id, 0xFF0000);                              /* nada para gravar */
         action("XPS NAO RESPONDEU", -1);
@@ -629,6 +655,7 @@ SMK_SIZE static void global_edit(int delta)
     int raw = v;
     if (global_sel == CTL_G_ARP_DIV) raw = (v + 3) % CTL_ARP_DIVS;   /* byte 0 = 1/16 */
     else if (global_sel == CTL_G_ARP_OCT) raw = v - 1;
+    if (global_sel == CTL_G_KEYCH) ctl_map_release_toggles(&map);
     active[g_off[global_sel]] = (uint8_t)raw;
     arp_load();
     global_dirty = 1;
@@ -644,8 +671,7 @@ SMK_SIZE static void global_toggle(void)
     if (global_open) { global_sel = 0; action("CONFIGURACOES", -1); }
     else if (!global_dirty && cfg_save) action("SALVANDO", -1);
     else if (!global_dirty) action("CONFIG SEM MUDANCA", -1);
-    else if (current < SMK_PRESET_SLOTS) global_save = 1;
-    else action("VALE ATE DESLIGAR", -1);       /* padrão embutido: não tem slot na flash */
+    else global_save = 1;
     touch();
 }
 
@@ -745,7 +771,8 @@ SMK_SIZE void ctl_poll(void)
     if (global_save) {
         global_save = 0;
         smk_preset_seal(active);
-        if (flash_store(current, active) == SMK_ERR_OK) { global_dirty = 0; action("CONFIG SALVA", -1); }
+        unsigned slot = current < SMK_PRESET_SLOTS ? current : 0;      /* padrão só na RAM: vira o preset 1 */
+        if (flash_store(slot, active) == SMK_ERR_OK) { current = view.slot = (uint8_t)slot; global_dirty = 0; action("CONFIG SALVA", -1); }
         else action("ERRO AO SALVAR", -1);
     }
     if (learn_pad_pending != 0xFF && !rx.length && now - learn_since > LEARN_TIMEOUT_MS) learn_finish(0);
@@ -987,7 +1014,7 @@ SMK_SIZE void ctl_midi_in(unsigned source, const uint8_t *m, size_t n)
         if (m[1] == 0) pend_msb = m[2];
         else if (m[1] == 32) pend_lsb = m[2];
     } else if (st == 0xC0) {
-        cap_msb = pend_msb; cap_lsb = pend_lsb; cap_ch = m[0] & 0x0F; cap_pc = m[1];
+        cap_msb = pend_msb; cap_lsb = pend_lsb; cap_pc = m[1];
         cap_ok = 1;
     }
 }
@@ -1007,7 +1034,6 @@ SMK_SIZE void ctl_view_get(struct ctl_view *v)
     v->clock_ext = clk_seen && fm1_millis() - clk_last_ms < 500u;
     v->bpm = (uint16_t)((2500000u + clk_tick_us / 2u) / clk_tick_us);
     v->gsel = global_sel;
-    v->gsaved = current < SMK_PRESET_SLOTS;
     for (unsigned i = 0; i < CTL_GLOBAL_ITEMS; ++i) v->gval[i] = (int8_t)global_get(i);
     v->version = view.version * 64u + (v->knob_bank | v->fader_bank << 1 | v->pad_bank << 2 |
                  (unsigned)(v->octave + 3) << 3);

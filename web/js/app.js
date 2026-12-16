@@ -1,5 +1,5 @@
 // SMK > XPS-10X: conexão, palco ao vivo, monitor, editor de preset, slots e teste do XPS.
-import { C, decodePreset, encodePreset, emptySlot } from '../contract/smk_contract.js';
+import { C, decodePreset, encodePreset, emptySlot, followKeys } from '../contract/smk_contract.js';
 import { Rig, dt1, rq1, XPS_ADDR } from './midi.js';
 import { SmkDrawing, XpsDrawing, SMK_BUTTONS } from './instruments.js';
 import { loadPublished, firmwareNotice } from './firmware.js';
@@ -44,13 +44,13 @@ async function busy(btn, fn) {
 }
 
 // ---------- presets em memória ----------
-const decodeBytes = b => decodePreset(Array.from(b));
+const decodeBytes = b => followKeys(decodePreset(Array.from(b)));
 function minimalPreset() {
   const slots = Array.from({ length: C.N_SLOTS }, emptySlot);
   slots[IDX.PITCH].kind = K.PITCHBEND;
   Object.assign(slots[IDX.MOD], { kind: K.CC, param: 1 });
   Object.assign(slots[IDX.PEDAL], { kind: K.CC, param: 64, mode: M.MOMENTARY });
-  return { flags: 0, name: 'MINIMO', key_ch: 0, vel_curve: 0, vel_fixed: 100, octave: 0, transpose: 0,
+  return { flags: C.PRESET_FLAG.CH_FOLLOW, name: 'MINIMO', key_ch: 0, vel_curve: 0, vel_fixed: 100, octave: 0, transpose: 0,
     arp_mode: 0, arp_div: 0, arp_oct: 0, arp_gate: 0, slots };
 }
 const factoryPreset = () => decodeBytes(C.DEFAULT_PRESET);

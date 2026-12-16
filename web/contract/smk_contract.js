@@ -116,6 +116,18 @@ export function decodePreset(bytes) {
     arp_mode: b[27], arp_div: b[28], arp_oct: b[29], arp_gate: b[30], slots };
 }
 
+/** Igual a follow_keys() da firmware: em presets até a 0.9.2, pads, knobs (banco 1) e botões passam a seguir as teclas. */
+export function followKeys(p) {
+  if (p.flags & C.PRESET_FLAG.CH_FOLLOW) return p;
+  const key = p.key_ch & 0x0F, pad = controlIndex('PAD', 0), knob = controlIndex('KNOB', 0), button = controlIndex('BUTTON', 0);
+  p.slots.forEach((s, i) => {
+    const follows = (i >= pad && i < pad + 32) || (i >= knob && i < knob + 8) || (i >= button && i < button + C.BUTTON_IDS.length);
+    if (follows && (s.ch === key || s.ch === C.CH_LEGACY)) s.ch = C.CH_KEY;
+  });
+  p.flags |= C.PRESET_FLAG.CH_FOLLOW;
+  return p;
+}
+
 export function encodePreset(p) {
   const b = new Uint8Array(C.PRESET_SIZE);
   b.set(C.MAGIC, 0);

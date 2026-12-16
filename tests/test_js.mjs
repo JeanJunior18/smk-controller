@@ -38,6 +38,14 @@ for (const f of frames) {
 check(eq(rebuilt, V.preset), 'rebuild');
 check(S.controlIndex('PAD', 0) === 24 && S.controlIndex('PAD_PRESSURE') === 59, 'índices');
 
+// presets até a 0.9.2: pads e knobs do banco 1 passam a seguir as teclas
+const old = S.decodePreset(V.preset);
+old.flags = 1; old.key_ch = 4; old.slots[0].ch = 6; old.slots[24].ch = 6; old.slots[25].ch = 4; old.slots[26].ch = 9; old.slots[65].ch = 6;
+S.followKeys(old);
+check(old.flags === 5 && [0, 24, 25, 65].every(i => old.slots[i].ch === C.CH_KEY) && old.slots[26].ch === 9 && old.slots[10].ch === 6, 'followKeys');
+old.slots[0].ch = 6; S.followKeys(old);
+check(old.slots[0].ch === 6, 'canal fixo escolhido depois é respeitado');
+
 // aviso de firmware
 const pub = { version: '0.7.1' }, fw = (v, model = C.MODEL.PRO) => ({ fw: v, model });
 check(compareVersions('0.7.9', '0.7.10') < 0 && compareVersions('1.0.0', '0.9.9') > 0 && compareVersions('0.7.1', '0.7.1') === 0, 'versões');

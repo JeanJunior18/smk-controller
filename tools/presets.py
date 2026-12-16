@@ -145,7 +145,7 @@ def pad_text(s):
     if s['kind'] == KIND['PROGRAM']:
         nm = bytes(s['tmpl'][:min(s['tmpl_len'], 16)]).decode('ascii', 'replace')
         code = tone_code(s['bank_msb'], s['bank_lsb'], s['param'])
-        return f"{nm or code:<14} {code:<6} {s['bank_msb']}/{s['bank_lsb']}/{s['param']}  P{(s['ch'] & 15) + 1}"
+        return f"{nm or code:<14} {code:<6} {s['bank_msb']}/{s['bank_lsb']}/{s['param']}  {'teclas' if s['ch'] == 0x10 else 'P%d' % ((s['ch'] & 15) + 1)}"
     k = {v: n for n, v in KIND.items()}[s['kind']]
     return k if s['kind'] == KIND['TEMPLATE'] else f"{k} {s['param']}"
 
@@ -159,7 +159,7 @@ def summary(b):
 
 def minimal():
     """Preset MINIMO, usado para esvaziar um slot: teclas, pitch, mod e pedal."""
-    p = dict(flags=0, name='MINIMO', key_ch=0, vel_curve=0, vel_fixed=100, octave=0, transpose=0,
+    p = dict(flags=4, name='MINIMO', key_ch=0, vel_curve=0, vel_fixed=100, octave=0, transpose=0,
              slots=[R.empty_slot() for _ in range(67)])
     p['slots'][56].update(kind=KIND['PITCHBEND'])
     p['slots'][57].update(kind=KIND['CC'], param=1)

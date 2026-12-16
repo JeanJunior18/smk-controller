@@ -31,11 +31,11 @@ def gen_c():
                  ("N_SLOTS", N_SLOTS), ("SLOT_SIZE", SLOT_SIZE), ("SLOTS_OFFSET", SLOTS_OFFSET),
                  ("CRC_OFFSET", CRC_OFFSET), ("PRESET_SIZE", PRESET_SIZE), ("N_CHUNKS", N_CHUNKS),
                  ("STEPS_MAX", STEPS_MAX), ("TMPL_MAX", TMPL_MAX), ("NAME_MAX", NAME_MAX),
-                 ("CH_KEY", "0x%02X" % CH_KEY), ("NO_BANK", "0x%02X" % NO_BANK), ("BUTTON_NONE", "0x%02X" % BUTTON_NONE),
+                 ("CH_KEY", "0x%02X" % CH_KEY), ("CH_LEGACY", CH_LEGACY), ("NO_BANK", "0x%02X" % NO_BANK), ("BUTTON_NONE", "0x%02X" % BUTTON_NONE),
                  ("EVENT_BUTTON_BASE", "0x%02X" % EVENT_BUTTON_BASE), ("EVENT_KEY", "0x%02X" % EVENT_KEY)]:
         d("SMK_" + n, v)
     L.append("")
-    for group, table in [("CMD", CMD), ("ERR", ERR), ("KIND", KIND), ("MODE", MODE), ("FLAG", FLAG),
+    for group, table in [("CMD", CMD), ("ERR", ERR), ("KIND", KIND), ("MODE", MODE), ("FLAG", FLAG), ("PFLAG", PRESET_FLAG),
                          ("VEL", VEL_CURVE), ("TOK", TOKEN), ("MODEL", MODEL)]:
         L.append("enum {")
         L += ["    SMK_%s_%s = 0x%02X," % (group, k, v) for k, v in table.items()]
@@ -88,8 +88,8 @@ def gen_js(preset_bytes):
                CHUNK_SIZE=CHUNK_SIZE, MAX_FRAME=MAX_FRAME, MAX_TX=MAX_TX, N_SLOTS=N_SLOTS, SLOT_SIZE=SLOT_SIZE,
                SLOTS_OFFSET=SLOTS_OFFSET, CRC_OFFSET=CRC_OFFSET, PRESET_SIZE=PRESET_SIZE,
                N_CHUNKS=N_CHUNKS, STEPS_MAX=STEPS_MAX, TMPL_MAX=TMPL_MAX, NAME_MAX=NAME_MAX,
-               CH_KEY=CH_KEY, NO_BANK=NO_BANK, EVENT_BUTTON_BASE=EVENT_BUTTON_BASE, EVENT_KEY=EVENT_KEY, MAGIC=list(MAGIC),
-               CMD=CMD, ERR=ERR, KIND=KIND, MODE=MODE, FLAG=FLAG, VEL_CURVE=VEL_CURVE,
+               CH_KEY=CH_KEY, CH_LEGACY=CH_LEGACY, NO_BANK=NO_BANK, EVENT_BUTTON_BASE=EVENT_BUTTON_BASE, EVENT_KEY=EVENT_KEY, MAGIC=list(MAGIC),
+               CMD=CMD, ERR=ERR, KIND=KIND, MODE=MODE, FLAG=FLAG, PRESET_FLAG=PRESET_FLAG, VEL_CURVE=VEL_CURVE,
                TOKEN=TOKEN, MODEL=MODEL, CONTROLS=CONTROLS, BUTTON_IDS=BUTTON_IDS, BUTTON_NAMES=BUTTON_NAMES,
                SLOT_FIELDS=SLOT_FIELDS, PRESET_FIELDS=PRESET_FIELDS,
                DEFAULT_PRESET=list(preset_bytes))

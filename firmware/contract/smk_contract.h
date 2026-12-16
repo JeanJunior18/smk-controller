@@ -21,6 +21,7 @@
 #define SMK_TMPL_MAX                 32
 #define SMK_NAME_MAX                 16
 #define SMK_CH_KEY                   0x10
+#define SMK_CH_LEGACY                6
 #define SMK_NO_BANK                  0x80
 #define SMK_BUTTON_NONE              0xFF
 #define SMK_EVENT_BUTTON_BASE        0x48
@@ -71,6 +72,11 @@ enum {
 enum {
     SMK_FLAG_INVERT = 0x01,
     SMK_FLAG_PICKUP = 0x02,
+};
+
+enum {
+    SMK_PFLAG_BOOT = 0x01,
+    SMK_PFLAG_CH_FOLLOW = 0x04,
 };
 
 enum {

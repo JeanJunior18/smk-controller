@@ -53,6 +53,9 @@ unsigned ctl_map_key_ch(const struct ctl_map *m);
 /* OCTAVE -/+: soma delta e limita a -3..+3. Retorna o deslocamento atual. */
 int ctl_map_octave(struct ctl_map *m, int delta);
 
+/* Antes de trocar o canal das teclas: desliga os CCs travados (TOGGLE, ex.: sustain) que o seguem, senão ficam presos no antigo. */
+void ctl_map_release_toggles(struct ctl_map *m);
+
 void ctl_map_set_bank(struct ctl_map *m, unsigned which, unsigned bank);
 unsigned ctl_map_bank(const struct ctl_map *m, unsigned which);
 

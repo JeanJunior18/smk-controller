@@ -7,7 +7,7 @@
 
 #define CTL_FW_MAJOR 0
 #define CTL_FW_MINOR 9
-#define CTL_FW_PATCH 2
+#define CTL_FW_PATCH 5
 
 /* Setores da flash de usuário usados pelos presets (slots de projeto 7..14). */
 #define CTL_FIRST_SECTOR 7u
@@ -36,13 +36,13 @@ enum { CTL_BT_ON = 1, CTL_BT_LINK = 2, CTL_BT_MIDI = 4 };   /* LINK: aparelho co
 
 struct ctl_view {
     uint32_t version;
-    char preset[17];      uint8_t slot;          /* slot 0x7F = padrão embutido */
+    char preset[17];      uint8_t slot;          /* slot 0x7F = padrão embutido, só na RAM */
     char tone[17];        char tone_id[8];       uint8_t tone_part;   /* parte 1..16, 0 = nenhum */
     uint8_t tone_pad, tone_bank, tone_msb, tone_lsb, tone_pc;          /* pad 1..16 (0 = ?), banco 1..3 */
     char action[20];      int16_t value;         uint8_t vmax;        /* value < 0: sem barra */
     uint8_t knob_bank, fader_bank, pad_bank;     int8_t octave;
     uint8_t sustain, porta, learn;
-    uint8_t global, gsel, gsaved;                /* menu GLOBAL aberto, item escolhido, preset tem slot na flash */
+    uint8_t global, gsel;                        /* menu GLOBAL aberto, item escolhido */
     int8_t gval[CTL_GLOBAL_ITEMS];               /* canal (0..15), curva (0..3), vel fixa, oitava, transpose, arp... */
     uint8_t arp_on, arp_hold, arp_mode, arp_div, clock_ext;
     uint16_t bpm;                                /* do clock do XPS (ou o último medido) */

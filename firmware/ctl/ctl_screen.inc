@@ -99,7 +99,7 @@ static void ctl_global_menu(const struct ctl_view *v)
         return;
     }
     text(6, 62, "CONFIGURACOES", 1, ACCENT, BACK);
-    ctl_text_right(234, 62, v->gsaved || v->gsel >= CTL_G_BT ? "SALVA AO SAIR" : "SO ATE DESLIGAR", 1, DIM, BACK);
+    ctl_text_right(234, 62, "SALVA AO SAIR", 1, DIM, BACK);
     /* 5 linhas visíveis; a lista rola com a seleção */
     unsigned first = v->gsel < 5 ? 0 : v->gsel - 4u;
     for (unsigned i = first; i < CTL_GLOBAL_ITEMS && i < first + 5; ++i) {

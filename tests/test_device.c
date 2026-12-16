@@ -103,7 +103,34 @@ int main(void)
       }
       CHECK(!memcmp(ram, smk_default_preset, sizeof ram), "padrão embutido = contrato");
       ctl_view_get(&dv);
-      CHECK(dv.slot == 0x7F && !strcmp(dv.preset, "XPS-10X v6"), "tela: padrão embutido"); }
+      CHECK(dv.slot == 0 && !strcmp(dv.preset, "XPS-10X v6"), "flash vazia: padrão é o preset 1");
+      CHECK(!memcmp(flash + CTL_FIRST_SECTOR * 4096, smk_default_preset, SMK_PRESET_SIZE), "flash vazia: padrão gravado no slot 0");
+
+      /* Canal mudado no GLOBAL sobrevive a desligar e ligar */
+      static uint8_t s0[4096]; uint8_t *sec = flash + CTL_FIRST_SECTOR * 4096;
+#define TAP(id) do { ctl_control_event(SMK37_BUTTON, id, 1); ctl_control_event(SMK37_BUTTON, id, 0); } while (0)
+      TAP(10); ctl_control_event(SMK37_ENCODER, 0, -2); TAP(10); ctl_poll();
+      ctl_view_get(&dv);
+      CHECK(!strcmp(dv.action, "CONFIG SALVA"), "padrão: GLOBAL salva");
+      memcpy(s0, sec, sizeof s0);
+      ctl_init(); ctl_poll(); ctl_view_get(&dv);
+      CHECK(dv.slot == 0 && dv.gval[CTL_G_KEYCH] == 4 && !memcmp(s0, sec, sizeof s0), "padrão: canal 5 depois de religar, sem regravar");
+
+      /* Preset nosso que não abre (CRC ruim): o boot não apaga; salvar pelo GLOBAL grava no preset 1 */
+      sec[SMK_P_KEY_CH] = 0; memcpy(s0, sec, sizeof s0);
+      ctl_init(); ctl_poll(); ctl_view_get(&dv);
+      CHECK(dv.slot == 0x7F && !memcmp(s0, sec, sizeof s0), "preset ilegível não é apagado no boot");
+      TAP(10); ctl_control_event(SMK37_ENCODER, 0, 1); TAP(10); ctl_poll(); ctl_view_get(&dv);
+      CHECK(dv.slot == 0 && smk_preset_check(sec, SMK_PRESET_SIZE) == SMK_ERR_OK && sec[SMK_P_KEY_CH] == 7, "padrão só na RAM: GLOBAL grava no preset 1");
+
+      /* Outro preset na flash: não instala nada no slot 0 */
+      fm1_flash_erase(CTL_FIRST_SECTOR * 4096); memcpy(sec + 2 * 4096, smk_default_preset, SMK_PRESET_SIZE);
+      ctl_init(); ctl_poll(); ctl_view_get(&dv);
+      CHECK(dv.slot == 2 && sec[0] == 0xFF, "com preset em outro slot, o 1 continua vazio");
+      fm1_flash_erase((CTL_FIRST_SECTOR + 2) * 4096);
+
+      ctl_init(); ctl_poll();
+      fm1_flash_erase(CTL_FIRST_SECTOR * 4096); }      /* os testes seguintes contam com o slot 0 vazio */
     clear();
     ctl_control_event(SMK37_ENCODER, 0, 5);
     CHECK(usb_n == 3 && usb[0] == 0xB6 && usb[1] == 74 && usb[2] == 69, "K1 = cutoff da parte 7 no padrão");
@@ -118,7 +145,7 @@ int main(void)
 
     /* IDENTIFY */
     clear(); cmd(SMK_CMD_IDENTIFY, 0, 0);
-    CHECK(usb_n == 13 && usb[4] == SMK_CMD_IDENTIFY && usb[5] == CTL_FW_MAJOR && usb[8] == SMK_SCHEMA_VERSION && usb[10] == 0x7F, "identify");
+    CHECK(usb_n == 13 && usb[4] == SMK_CMD_IDENTIFY && usb[5] == CTL_FW_MAJOR && usb[8] == SMK_SCHEMA_VERSION && usb[10] == 0, "identify");
 
     /* Grava um preset modificado no slot 3 (knob 1 = CC20) */
     static uint8_t p[SMK_PRESET_SIZE];
@@ -279,7 +306,7 @@ int main(void)
     CHECK(!(ctl_led_mask() & (1u << 17)), "learn desarma depois de gravar");
     { const uint8_t *fs = flash + (CTL_FIRST_SECTOR + 5) * 4096 + SMK_SLOTS_OFFSET + (SMK_IDX_PAD + 7) * SMK_SLOT_SIZE;
       CHECK(smk_preset_check(flash + (CTL_FIRST_SECTOR + 5) * 4096, SMK_PRESET_SIZE) == SMK_ERR_OK, "preset salvo íntegro");
-      CHECK(fs[SMK_S_KIND] == SMK_KIND_PROGRAM && fs[SMK_S_CH] == 6 && fs[SMK_S_PARAM] == 30 &&
+      CHECK(fs[SMK_S_KIND] == SMK_KIND_PROGRAM && fs[SMK_S_CH] == SMK_CH_KEY && fs[SMK_S_PARAM] == 30 &&
             fs[SMK_S_BANK_MSB] == 71 && fs[SMK_S_BANK_LSB] == 72, "tone da parte 7 gravado no pad 8 do slot 5"); }
     { int lit = 0, white = 0;
       for (unsigned t = 0; t < 8; ++t) { now_ms += 125; uint32_t c = ctl_pad_color(7); lit |= c != 0; white |= c == 0x646464; }
@@ -366,7 +393,7 @@ int main(void)
     /* Menu GLOBAL (preset no slot 1): canal das teclas, velocity fixa, salva ao fechar */
     PRESS(10);
     ctl_view_get(&v);
-    CHECK(v.global && v.gsel == 0 && v.gval[CTL_G_KEYCH] == 6 && v.gsaved && (ctl_led_mask() & (1u << 10)), "global: abre no canal 7");
+    CHECK(v.global && v.gsel == 0 && v.gval[CTL_G_KEYCH] == 6 && (ctl_led_mask() & (1u << 10)), "global: abre no canal 7");
     clear(); ctl_control_event(SMK37_ENCODER, 3, -2);
     CHECK(usb_n == 0, "global: knob não manda CC com o menu aberto");
     clear(); ctl_control_event(SMK37_KEY, 0, 90); ctl_control_event(SMK37_KEY, 0, 0);
@@ -384,6 +411,48 @@ int main(void)
     { const uint8_t *fp = flash + (CTL_FIRST_SECTOR + 1) * 4096;
       CHECK(!v.global && !strcmp(v.action, "CONFIG SALVA") && smk_preset_check(fp, SMK_PRESET_SIZE) == SMK_ERR_OK &&
             fp[SMK_P_KEY_CH] == 4 && fp[SMK_P_VEL_CURVE] == SMK_VEL_FIXED && fp[SMK_P_VEL_FIXED] == 60, "global: salvo no slot 1"); }
+    /* Pads e knobs seguem o canal escolhido no GLOBAL; o banco 2 dos knobs é por parte e não muda */
+    clear(); ctl_control_event(SMK37_PAD, 2, 100); ctl_control_event(SMK37_PAD, 2, 0);
+    ctl_view_get(&v);
+    CHECK(usb_n == 8 && usb[0] == 0xB4 && usb[3] == 0xB4 && usb[6] == 0xC4 && v.tone_part == 5, "canal: pad segue as teclas (tela: parte 5)");
+    clear(); ctl_control_event(SMK37_ENCODER, 1, 1);
+    CHECK(usb_n == 3 && usb[0] == 0xB4 && usb[1] == 71, "canal: knob segue as teclas");
+    PRESS(0); clear(); ctl_control_event(SMK37_ENCODER, 2, 1);
+    CHECK(usb_n == 3 && usb[0] == 0xB6 && usb[1] == 93, "canal: knob 3 do banco 2 continua na parte 7");
+    PRESS(0);
+    clear(); ctl_control_event(SMK37_BUTTON, 9, 1); ctl_control_event(SMK37_BUTTON, 9, 0);
+    CHECK(usb_n == 6 && usb[0] == 0xB4 && usb[3] == 0xB4 && usb[4] == 123, "canal: pânico segue as teclas");
+    /* sustain travado no canal 5: trocar de canal solta no 5 antes de ir para o 6 */
+    clear(); PRESS(13);
+    CHECK(usb_n == 3 && usb[0] == 0xB4 && usb[1] == 64 && usb[2] == 127, "canal: sustain segue as teclas");
+    PRESS(10); clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+    CHECK(usb_n == 3 && usb[0] == 0xB4 && usb[1] == 64 && usb[2] == 0 && !(ctl_led_mask() & (1u << 13)), "canal: trocar solta o sustain do canal antigo");
+    ctl_control_event(SMK37_ENCODER, 0, -1); PRESS(10); ctl_poll();
+    clear(); PRESS(14);
+    CHECK(usb_n == 3 && usb[0] == 0xB4 && usb[1] == 65, "canal: portamento segue as teclas");
+    PRESS(14);
+    /* Preset da 0.9.2 (sem a flag) com as teclas já no canal 5 e os pads/knobs presos no 7 */
+    { static uint8_t o[SMK_PRESET_SIZE]; const uint8_t live = 6, back = 1;
+      uint8_t *pad = o + SMK_SLOTS_OFFSET + SMK_IDX_PAD * SMK_SLOT_SIZE + SMK_S_CH, *knob = o + SMK_SLOTS_OFFSET + SMK_S_CH;
+      memcpy(o, smk_default_preset, sizeof o);
+      o[SMK_P_FLAGS] = 0; o[SMK_P_KEY_CH] = 4;
+      for (unsigned i = 0; i < 32; ++i) pad[i * SMK_SLOT_SIZE] = 6;
+      for (unsigned i = 0; i < 8; ++i) knob[i * SMK_SLOT_SIZE] = 6;
+      for (unsigned i = 0; i < SMK_COUNT_BUTTON; ++i) o[SMK_SLOTS_OFFSET + (SMK_IDX_BUTTON + i) * SMK_SLOT_SIZE + SMK_S_CH] = 6;
+      pad[3 * SMK_SLOT_SIZE] = 9;                                       /* bateria, de propósito em outro canal */
+      smk_preset_seal(o); write_preset(live, o, 0);
+      clear(); ctl_control_event(SMK37_PAD, 2, 100); ctl_control_event(SMK37_PAD, 2, 0);
+      CHECK(usb_n == 8 && usb[6] == 0xC4, "migração: pad do canal 7 segue as teclas");
+      clear(); ctl_control_event(SMK37_PAD, 3, 100); ctl_control_event(SMK37_PAD, 3, 0);
+      CHECK(usb_n && (usb[0] & 0x0F) == 9, "migração: pad em outro canal não muda");
+      clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+      CHECK(usb_n == 3 && usb[0] == 0xB4, "migração: knob segue as teclas");
+      clear(); PRESS(13);
+      CHECK(usb_n == 3 && usb[0] == 0xB4, "migração: botão segue as teclas");
+      o[SMK_P_FLAGS] = SMK_PFLAG_CH_FOLLOW; smk_preset_seal(o); write_preset(live, o, 0);
+      clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
+      CHECK(usb_n == 3 && usb[0] == 0xB6, "canal fixo escolhido no editor é respeitado");
+      clear(); cmd(SMK_CMD_SELECT, &back, 1); }
     PRESS(10); PRESS(10);
     ctl_view_get(&v);
     CHECK(!strcmp(v.action, "CONFIG SEM MUDANCA"), "global: fechar sem mudar não grava");
