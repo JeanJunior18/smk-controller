@@ -46,7 +46,7 @@
 
   <h3>2. Gravar</h3>
   <p>Conecte, marque a caixa do backup e comece. O SMK reinicia sozinho no meio do processo: não tire o cabo nem desligue até aparecer que terminou.</p>
-  <div id="flasher" class="panel"><p id="flasher-loading">Carregando o gravador…</p><noscript>Ative o JavaScript para gravar.</noscript></div>
+  <div id="flasher" class="panel" data-version="0.9.2"><p id="flasher-loading">Carregando o gravador…</p><noscript>Ative o JavaScript para gravar.</noscript></div>
 
   <h3>3. Conferir</h3>
   <p>Desligue e ligue o SMK, abra o <a href="../">editor</a> e clique em Conectar. A versão 0.9.2 deve aparecer embaixo do desenho do SMK. Se faltar algum preset, use Restaurar backup na aba Presets.</p>
@@ -87,9 +87,10 @@
 </main>
 <footer class="foot">
   <p>SMK Controller 0.9.2</p>
-  <button type="button" class="coffee" id="pix-copy" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
+  <button type="button" class="coffee" id="pix-copy" data-track="pix-copiar" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
 </footer>
 <script type="module" src="../js/coffee.js"></script>
+<script type="module" src="/track.js" data-pageview></script>
 <div id="workbench" hidden>
 <header class="site-header"><div class="brand"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path d="M4 16h4l3-9 5 18 5-18 3 9h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>SMK37 OPEN<span>M-VAVE</span></b></div><h1>工作台</h1><span id="release-version" class="release-badge"></span><label class="language-picker">Language / 语言 <select id="language" aria-label="Language / 语言"><option value="en">English</option><option value="zh-CN">简体中文</option></select></label><button id="about-open" class="about-button" aria-haspopup="dialog" aria-controls="about-dialog">关于</button></header>
 <dialog id="sim-lcd-dialog" class="save-dialog lcd-editor" aria-labelledby="sim-lcd-title">
@@ -7592,6 +7593,25 @@ const FM1_SIMULATOR = {"schema":1,"release_version":"V01","sha256":"fb79bbb48d7b
   const broken = () => { slot.textContent = 'O gravador não carregou inteiro. Recarregue a página antes de gravar.'; };
   if (SMK37Boot.blocked) broken(); else document.addEventListener('smk37-script-error', broken);
   if (!navigator.requestMIDIAccess) $('error').textContent = 'Este navegador não tem Web MIDI. Use o Chrome ou o Edge no computador.';
+
+  // Estatística anônima (/track.js do site): quem conectou, começou a gravar e como terminou. Só observa o gravador.
+  const track = (target, label) => document.dispatchEvent(new CustomEvent('track', { detail: { target, label } }));
+  $('connect').dataset.track = 'conectar';
+  let clicked = false, job = null;
+  document.addEventListener('click', e => { clicked = !!e.target.closest?.('#install'); }, true);
+  $('install').addEventListener('click', () => { clicked = false; });   // roda depois do gravador: se não começou, foi cancelado
+  document.addEventListener('fm1-device-state', ({ detail }) => {
+    if (clicked && !job && detail.busy) {
+      const stock = !$('open-firmware').hidden;   // este botão só aparece ao restaurar a original
+      job = { target: stock ? 'restaurar-original' : 'gravar-firmware',
+        label: stock ? 'V16' : slot.dataset.version + ($('force-update').checked ? ' (forçada)' : '') };
+      track(job.target, job.label);
+    } else if (job && !detail.busy) {
+      const ok = $('progress').value > 0;         // o gravador zera a barra quando a gravação falha
+      track(job.target + (ok ? '-ok' : '-erro'), ok ? job.label : `${job.label}: ${$('error').textContent}`);
+      job = null;
+    }
+  });
 })();
 </script>
 </html>

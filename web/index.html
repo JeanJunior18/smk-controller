@@ -34,8 +34,8 @@
     <div class="links" id="links">
       <span class="link" id="link-smk"><i></i>SMK</span>
       <span class="link" id="link-xps"><i></i>XPS</span>
-      <a class="button" href="gravar/" title="Atualizar a firmware ou voltar para a original">Gravar firmware</a>
-      <button class="primary" id="connect">Conectar</button>
+      <a class="button" href="gravar/" data-track="ir-para-gravar" data-track-label="topo" title="Atualizar a firmware ou voltar para a original">Gravar firmware</a>
+      <button class="primary" id="connect" data-track="conectar">Conectar</button>
     </div>
   </header>
 
@@ -58,10 +58,10 @@
     <div class="notice" id="notice" hidden></div>
 
     <nav class="tabs" role="tablist" aria-label="Seções">
-      <button role="tab" aria-selected="true" aria-controls="tab-monitor" id="t-monitor">Monitor</button>
-      <button role="tab" aria-selected="false" aria-controls="tab-editor" id="t-editor">Editor</button>
-      <button role="tab" aria-selected="false" aria-controls="tab-slots" id="t-slots">Presets</button>
-      <button role="tab" aria-selected="false" aria-controls="tab-xps" id="t-xps">Testar o XPS</button>
+      <button role="tab" aria-selected="true" aria-controls="tab-monitor" id="t-monitor" data-track="aba" data-track-label="monitor">Monitor</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-editor" id="t-editor" data-track="aba" data-track-label="editor">Editor</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-slots" id="t-slots" data-track="aba" data-track-label="presets">Presets</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-xps" id="t-xps" data-track="aba" data-track-label="testar-xps">Testar o XPS</button>
     </nav>
 
     <section class="tab" id="tab-monitor" role="tabpanel" aria-labelledby="t-monitor">
@@ -91,14 +91,14 @@
     <section class="tab" id="tab-editor" role="tabpanel" aria-labelledby="t-editor" hidden>
       <div class="editor-bar">
         <label>Preset<select id="ed-source"></select></label>
-        <button id="ed-load">Abrir</button>
-        <button id="ed-pull">Puxar do SMK</button>
+        <button id="ed-load" data-track="editor" data-track-label="abrir">Abrir</button>
+        <button id="ed-pull" data-track="editor" data-track-label="puxar-do-smk">Puxar do SMK</button>
         <span class="spacer"></span>
-        <button id="ed-file-open">Abrir arquivo</button>
-        <button id="ed-file-save">Baixar arquivo</button>
+        <button id="ed-file-open" data-track="editor" data-track-label="abrir-arquivo">Abrir arquivo</button>
+        <button id="ed-file-save" data-track="editor" data-track-label="baixar-arquivo">Baixar arquivo</button>
         <label class="check-inline"><input type="checkbox" id="ed-auto"> Mandar ao SMK a cada mudança</label>
-        <button id="ed-live">Testar no SMK</button>
-        <button class="primary" id="ed-store">Salvar no SMK</button>
+        <button id="ed-live" data-track="editor" data-track-label="testar-no-smk">Testar no SMK</button>
+        <button class="primary" id="ed-store" data-track="editor" data-track-label="salvar-no-smk">Salvar no SMK</button>
         <input type="file" id="ed-file" accept=".json,.smkp" hidden>
       </div>
       <div class="editor-grid">
@@ -109,7 +109,7 @@
         <div class="panel">
           <div class="panel-head">
             <h2 id="ctl-title">Escolha um controle</h2>
-            <button class="ghost" id="ed-learn" aria-pressed="false">Tocar no SMK para escolher</button>
+            <button class="ghost" id="ed-learn" data-track="editor" data-track-label="tocar-para-escolher" aria-pressed="false">Tocar no SMK para escolher</button>
           </div>
           <div class="banks" id="ed-banks"></div>
           <ol class="padgrid" id="ed-pads"></ol>
@@ -120,10 +120,10 @@
 
     <section class="tab" id="tab-slots" role="tabpanel" aria-labelledby="t-slots" hidden>
       <div class="editor-bar">
-        <button id="sl-refresh">Ler os 8 slots</button>
+        <button id="sl-refresh" data-track="presets" data-track-label="ler-slots">Ler os 8 slots</button>
         <span class="spacer"></span>
-        <button id="sl-backup">Baixar backup</button>
-        <button id="sl-restore">Restaurar backup</button>
+        <button id="sl-backup" data-track="presets" data-track-label="baixar-backup">Baixar backup</button>
+        <button id="sl-restore" data-track="presets" data-track-label="restaurar-backup">Restaurar backup</button>
         <input type="file" id="sl-file" accept=".json" hidden>
       </div>
       <ol class="slots" id="slots"></ol>
@@ -136,8 +136,8 @@
           <div class="row">
             <label>Parte<select id="x-part"></select></label>
             <label>Código<input id="x-code" placeholder="C0784" size="7" autocomplete="off"></label>
-            <button id="x-send">Trocar tone</button>
-            <button id="x-read">Ler tone da parte</button>
+            <button id="x-send" data-track="xps" data-track-label="trocar-tone">Trocar tone</button>
+            <button id="x-read" data-track="xps" data-track-label="ler-tone">Ler tone da parte</button>
           </div>
           <div id="x-tones"></div>
         </div>
@@ -145,8 +145,8 @@
           <h2>Efeitos e partes</h2>
           <div class="sliders" id="x-sliders"></div>
           <div class="row">
-            <button id="x-note">Tocar acorde</button>
-            <button class="danger" id="x-panic">Pânico</button>
+            <button id="x-note" data-track="xps" data-track-label="tocar-acorde">Tocar acorde</button>
+            <button class="danger" id="x-panic" data-track="xps" data-track-label="panico">Pânico</button>
           </div>
         </div>
       </div>
@@ -155,10 +155,11 @@
 
   <footer class="foot">
     <p>Firmware SMK Controller, de código aberto (GPLv3) sobre a base da M-VAVE. O site funciona no Chrome e no Edge, que têm Web MIDI.</p>
-    <button type="button" class="coffee" id="pix-copy" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
+    <button type="button" class="coffee" id="pix-copy" data-track="pix-copiar" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="js/app.js"></script>
   <script type="module" src="js/coffee.js"></script>
+  <script type="module" src="/track.js" data-pageview></script>
 </body>
 </html>

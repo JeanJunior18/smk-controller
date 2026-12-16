@@ -182,7 +182,7 @@ function renderFirmwareNotice() {
   if (!x) { n.replaceChildren(); return; }
   n.replaceChildren(h('p', {}, x.text), ...(x.action ? [h('div', { class: 'notice-actions' },
     rig.info ? h('button', { onclick: () => showTab($('#t-slots')) }, 'Ir para o backup') : null,
-    h('a', { class: 'button primary', href: 'gravar/' }, x.action))] : []));
+    h('a', { class: 'button primary', href: 'gravar/', 'data-track': 'ir-para-gravar', 'data-track-label': 'aviso' }, x.action))] : []));
 }
 
 function renderState() {
