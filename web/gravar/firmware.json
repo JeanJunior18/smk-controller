@@ -1,7 +1,7 @@
 {
-    "version":  "0.9.2",
+    "version":  "0.9.5",
     "model":  "pro",
-    "notes":  "Bluetooth MIDI no botão BT, com opção de ligar junto com o aparelho no menu GLOBAL.",
-    "source":  "smk-controller-0.9.2-fonte.zip",
-    "commit":  "20f2636cc8cf02ff3be2bcde809ae71c9fb014c5"
+    "notes":  "Pads, knobs e botões seguem o canal das teclas. Sem presets salvos, a configuração padrão vira o preset 1.",
+    "source":  "smk-controller-0.9.5-fonte.zip",
+    "commit":  "759b315c82f92bf40684e733470040b78d1b87f5"
 }
