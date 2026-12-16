@@ -1,7 +1,7 @@
 {
-    "version":  "0.9.5",
+    "version":  "0.9.6",
     "model":  "pro",
-    "notes":  "Pads, knobs e botões seguem o canal das teclas. Sem presets salvos, a configuração padrão vira o preset 1.",
-    "source":  "smk-controller-0.9.5-fonte.zip",
-    "commit":  "759b315c82f92bf40684e733470040b78d1b87f5"
+    "notes":  "Compatível com o Roland XPS-60, além do XPS-10X.",
+    "source":  "smk-controller-0.9.6-fonte.zip",
+    "commit":  "f7ff2ee98de0c6186b0442c406b9ad7b0672953e"
 }
