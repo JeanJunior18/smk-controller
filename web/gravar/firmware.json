@@ -1,7 +1,7 @@
 {
-    "version":  "0.9.6",
+    "version":  "0.10.0",
     "model":  "pro",
-    "notes":  "Compatível com o Roland XPS-60, além do XPS-10X.",
-    "source":  "smk-controller-0.9.6-fonte.zip",
-    "commit":  "f7ff2ee98de0c6186b0442c406b9ad7b0672953e"
+    "notes":  "Pedal SUS ou EXP com escolha de canais e sustain vindo do XPS. As configurações do menu GLOBAL valem para todos os presets.",
+    "source":  "smk-controller-0.10.0-fonte.zip",
+    "commit":  "8e80910da85b600258e4fc1d74311f7dd6af57cb"
 }
