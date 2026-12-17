@@ -62,6 +62,14 @@ static void ctl_itoa(char *out, int v, int sign)
 
 static const char ctl_arp_divs[6][6] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
 
+/* Canal do pedal: "7" (um só, ou o das teclas), "ALL" ou "VARIOS". */
+static void ctl_pedal_ch(char *t, int v, int key)
+{
+    if (v == CTL_PCH_ALL) strcpy(t, "ALL");
+    else if (v == CTL_PCH_VARIOS) strcpy(t, "VARIOS");
+    else ctl_itoa(t, (v == CTL_PCH_KEYS ? key : v >= CTL_PCH_RAW ? v - CTL_PCH_RAW : v == CTL_PCH_10 ? 9 : v - CTL_PCH_1) + 1, 0);
+}
+
 static void ctl_global_value(char *t, unsigned i, int v)
 {
     static const char curves[4][7] = { "NORMAL", "LEVE", "PESADO", "FIXA" };
@@ -71,7 +79,11 @@ static void ctl_global_value(char *t, unsigned i, int v)
     else if (i == CTL_G_ARP_MODE) memcpy(t, modes[v < 5 ? v : 0], 8);
     else if (i == CTL_G_ARP_DIV) memcpy(t, ctl_arp_divs[v < 6 ? v : 3], 6);
     else if (i == CTL_G_ARP_GATE) { ctl_itoa(t, (uint8_t)v, 0); strcat(t, "%"); }
-    else if (i == CTL_G_BT) strcpy(t, v ? "ON" : "OFF");
+    else if (i == CTL_G_BT || i == CTL_G_PED_XPS) strcpy(t, v ? "ON" : "OFF");
+    else if (i == CTL_G_PED_MODE) strcpy(t, v == CTL_PEDAL_SUS ? "SUS" : v == CTL_PEDAL_EXP ? "EXP" : "OUTRO");
+    else if (i == CTL_G_PED_CH) { if (v == CTL_PCH_KEYS) strcpy(t, "TECLAS"); else ctl_pedal_ch(t, v, 0); }
+    else if (i == CTL_G_PED_POL) strcpy(t, v ? "INV" : "NORM");
+    else if (i == CTL_G_PED_CAL) strcpy(t, v ? "OK" : "PADRAO");
     else if (i == CTL_G_CAL) strcpy(t, v ? "OK" : "AUTO");
     else ctl_itoa(t, v, i == CTL_G_OCT || i == CTL_G_TRANSP);
 }
@@ -80,9 +92,19 @@ static void ctl_global_value(char *t, unsigned i, int v)
 static void ctl_global_menu(const struct ctl_view *v)
 {
     static const char labels[CTL_GLOBAL_ITEMS][13] = { "CANAL TECLAS", "VELOCITY", "VEL FIXA", "OITAVA BASE", "TRANSPOSE",
-                                                        "ARP MODO", "ARP NOTA", "ARP OITAVAS", "ARP GATE", "BT AO LIGAR", "CALIB RODAS" };
+                                                        "ARP MODO", "ARP NOTA", "ARP OITAVAS", "ARP GATE",
+                                                        "PEDAL MODO", "PEDAL CANAL", "PEDAL CC", "PEDAL POLAR", "PEDAL CALIB", "SUS DO XPS", "BT AO LIGAR", "CALIB RODAS" };
     char t[24];
     paint_fill(0, 58, 240, 118, BACK);
+    if (v->cal_state == CTL_CAL_PEDAL) {
+        text(6, 62, "CALIBRAR PEDAL", 1, ACCENT, BACK);
+        text(6, 80, "PISE ATE O FIM,", 2, TEXT, BACK);
+        text(6, 104, "SOLTE E GIRE", 2, TEXT, BACK);
+        text(6, 128, "UM KNOB", 2, TEXT, BACK);
+        memcpy(t, "VALOR ", 6); ctl_itoa(t + 6, v->wraw[0], 0); strcat(t, "   CURSO "); ctl_itoa(t + strlen(t), v->wraw[1], 0);
+        text(6, 160, t, 1, AMBER, BACK);
+        return;
+    }
     if (v->cal_state) {                     /* calibração das rodas: instruções e leitura ao vivo */
         text(6, 62, "CALIBRAR RODAS", 1, ACCENT, BACK);
         ctl_text_right(234, 62, v->cal_state == 1 ? "ETAPA 1/2" : "ETAPA 2/2", 1, DIM, BACK);
@@ -105,7 +127,10 @@ static void ctl_global_menu(const struct ctl_view *v)
     for (unsigned i = first; i < CTL_GLOBAL_ITEMS && i < first + 5; ++i) {
         unsigned y = 74 + (i - first) * 20;
         int sel = i == v->gsel;
-        int off = i == CTL_G_VFIX && v->gval[CTL_G_CURVE] != CTL_G_CURVE_FIXED;   /* só vale na curva FIXA */
+        int pm = v->gval[CTL_G_PED_MODE];
+        int off = (i == CTL_G_VFIX && v->gval[CTL_G_CURVE] != CTL_G_CURVE_FIXED) ||    /* só vale na curva FIXA */
+                  ((i == CTL_G_PED_CC || i == CTL_G_PED_CAL) && pm != CTL_PEDAL_EXP) ||   /* só no EXP */
+                  (i > CTL_G_PED_MODE && i <= CTL_G_PED_XPS && pm == CTL_PEDAL_OTHER);
         uint16_t bg = sel ? PANEL : BACK;
         if (sel) paint_fill(0, y, 240, 20, PANEL);
         if (sel) paint_fill(0, y, 3, 20, ACCENT);
@@ -206,7 +231,13 @@ void ctl_screen_page(void)
             text(6, 226, "GLOBAL SALVA E SAI", 1, AMBER, BACK);
         } else {
             text(6, 212, v->sustain ? "SUSTAIN ON" : "SUSTAIN OFF", 1, v->sustain ? GREEN : DIM, BACK);
-            text(120, 212, v->porta ? "PORTA ON" : "PORTA OFF", 1, v->porta ? GREEN : DIM, BACK);
+            text(84, 212, v->porta ? "PORTA ON" : "PORTA OFF", 1, v->porta ? GREEN : DIM, BACK);
+            if (v->gval[CTL_G_PED_MODE] != CTL_PEDAL_OTHER) {
+                strcpy(t, v->gval[CTL_G_PED_MODE] == CTL_PEDAL_EXP ? "EXP " : "SUS ");
+                ctl_pedal_ch(t + 4, v->gval[CTL_G_PED_CH], v->gval[CTL_G_KEYCH]);
+                if (v->gval[CTL_G_PED_XPS]) strcat(t, "+XPS");
+                ctl_text_right(234, 212, t, 1, TEXT, BACK);
+            }
             if (v->learn) text(6, 226, "SEQ REC: TOQUE UM PAD", 1, AMBER, BACK);
             else text(6, 226, !v->bt ? "BT MIDI OFF" : v->bt & CTL_BT_MIDI ? "BT MIDI PRONTO" : v->bt & CTL_BT_LINK ? "BT CONECTADO - ABRA A PORTA MIDI" : "BT MIDI AGUARDANDO", 1,
                       !v->bt ? DIM : v->bt & CTL_BT_MIDI ? GREEN : AMBER, BACK);
@@ -248,6 +279,8 @@ void ctl_screen_run(void)
             v.learn != ctl_cur.learn || v.bt != ctl_cur.bt || v.bpm != ctl_cur.bpm || v.clock_ext != ctl_cur.clock_ext ||
             v.arp_on != ctl_cur.arp_on || v.arp_hold != ctl_cur.arp_hold || v.arp_div != ctl_cur.arp_div ||
             v.arp_mode != ctl_cur.arp_mode) m |= 16;
+        if (memcmp(v.gval + CTL_G_PED_MODE, ctl_cur.gval + CTL_G_PED_MODE, CTL_G_PED_XPS - CTL_G_PED_MODE + 1) ||
+            v.gval[CTL_G_KEYCH] != ctl_cur.gval[CTL_G_KEYCH]) m |= 16;      /* linha do pedal */
         if (v.global != ctl_cur.global) m |= 4 | 8 | 16;
         else if (v.global && (v.gsel != ctl_cur.gsel || memcmp(v.gval, ctl_cur.gval, sizeof v.gval) ||
                               v.cal_state != ctl_cur.cal_state || v.wraw[0] != ctl_cur.wraw[0] || v.wraw[1] != ctl_cur.wraw[1])) m |= 4 | 8;

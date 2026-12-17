@@ -59,6 +59,23 @@ A firmware não conhece nenhum teclado de destino. Cada controle físico tem um 
 | steps[8], nsteps | valores do modo CYCLE |
 | tmpl[40], tmpl_len | template (kind TEMPLATE) |
 
+## Pedal
+O slot PEDAL, com `kind` CC, faz parte das configurações do SMK (abaixo): vale para todos os presets. Ele só transporta o pedal; quem decide o efeito é o XPS. Configura-se no GLOBAL (PEDAL …) ou no site.
+
+| Campo | Uso |
+|---|---|
+| mode + param | MOMENTARY + 64 = SUS (liga em 70, desliga em 57); ABS + CC (menos 0, 32 e 64) = EXP |
+| nsteps, steps | `nsteps` = 2: `steps[0..1]` é a máscara de canais (bit n = canal n+1; ALL = `0x027F`); senão vale o `ch` |
+| min, max | calibração do EXP, depois da polaridade |
+| flags | INVERT = polaridade; SUS_XPS (`0x04`) = soma o CC64 que vem do XPS |
+
+O CC64 que sai é o OU do pedal, do XPS e dos botões que travam o sustain.
+
+## Configurações do SMK
+Canal das teclas, velocity, oitava, transpose, arpejador e pedal valem para todos os presets. Ficam num registro no fim do setor do slot 0, aplicado por cima do preset aberto. No GLOBAL, elas são salvas ao sair do menu; no site, com "Salvar configurações". Vindo da 0.9.6, o primeiro boot copia as do preset que abre ao ligar.
+
+O comando `16 GLOBALS` lê (payload vazio) ou grava: `gravar(0/1) dados(8→7) crc16(3×7 bits)`, com os 9 bytes de `key_ch` a `arp_gate` e os 56 do slot PEDAL. Com 0, só aplica.
+
 ## Template
 Os bytes `00–7F`, `F0` e `F7` são literais. Os bytes `80–86` são tokens:
 

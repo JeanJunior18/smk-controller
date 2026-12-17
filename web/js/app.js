@@ -1,8 +1,9 @@
 // SMK > XPS-10X/60: conexão, palco ao vivo, monitor, editor de preset, slots e teste do XPS.
-import { C, decodePreset, encodePreset, emptySlot, followKeys } from '../contract/smk_contract.js';
+import { C, decodePreset, encodePreset, emptySlot, followKeys, slotMask, pedalMode, pedalFollows, setPedalMask, globalsOf, encodeGlobals, decodeGlobals } from '../contract/smk_contract.js';
 import { Rig, dt1, rq1, XPS_ADDR } from './midi.js';
 import { SmkDrawing, XpsDrawing, SMK_BUTTONS } from './instruments.js';
-import { loadPublished, firmwareNotice } from './firmware.js';
+import { loadPublished, firmwareNotice, compareVersions } from './firmware.js';
+import { mergePreset, mergeSettings } from './merge.js';
 import { loadTones, toneBrowser } from './tonebrowser.js';
 import { MODELS, toneCode, parseToneCode, ccName, CC_NAMES, PARTS, noteName, describe, hex } from './xps.js';
 
@@ -56,6 +57,32 @@ function minimalPreset() {
 }
 const factoryPreset = () => decodeBytes(C.DEFAULT_PRESET);
 const clone = o => structuredClone(o);
+/** Lê o slot da memória do SMK agora. A cópia do site pode ser de antes de um learn. */
+async function freshSlot(i, progress) {
+  const b = await rig.read(i, progress);
+  return (slotCache[i] = b ? decodeBytes(b) : null);
+}
+
+// ---------- configurações do SMK (iguais para todos os presets) ----------
+const settings = {
+  data: globalsOf(factoryPreset()), base: null, dirty: false,     // base = o que o SMK tinha na última leitura
+  get supported() { return !!rig.info && compareVersions(rig.info.fw, '0.10.0') >= 0; },
+  /** Traz do SMK, sem perder o que foi mudado aqui e ainda não foi salvo. */
+  async pull() {
+    if (!this.supported) return;
+    const now = await rig.readGlobals();
+    this.data = this.dirty && this.base ? mergeSettings(this.base, this.data, now) : clone(now);
+    this.base = now;
+    editor.renderSettings();
+    if (editor.sel?.kind === 'pedal') editor.renderControl();
+  },
+  async store() {
+    if (!this.supported) throw Error('Atualize a firmware do SMK para a 0.10.0 para salvar as configurações por aqui.');
+    await this.pull();
+    await rig.writeGlobals(this.data);
+    this.base = clone(this.data); this.dirty = false;
+  },
+};
 
 // ---------- estado ao vivo (palco) ----------
 const live = { preset: null, banks: { knob: 0, fader: 0, pad: 0 }, pad: -1, bankSel: {}, ccBank: {}, lastPhysical: null, clocks: [] };
@@ -253,7 +280,7 @@ const FIXED = {
 };
 
 const editor = {
-  preset: factoryPreset(), slot: null, sel: null, learning: false, toneSearch: {}, banks: { knob: 0, fader: 0, pad: 0 },
+  preset: factoryPreset(), slot: null, base: null, sel: null, learning: false, toneSearch: {}, banks: { knob: 0, fader: 0, pad: 0 },
 
   sources() {
     const sel = $('#ed-source'), cur = sel.value;
@@ -274,7 +301,9 @@ const editor = {
       if (!b) throw Error('O SMK está sem preset ativo válido.');
       this.preset = decodeBytes(b);
       this.slot = rig.info.active < C.PRESET_SLOTS ? rig.info.active : null;
+      this.base = this.slot == null ? null : clone(await freshSlot(this.slot));     // o que está gravado, para comparar ao salvar
       this.dirty = false;
+      await settings.pull();
       live.preset = clone(this.preset); paintPads();
       smk.setScreen(this.preset.name, `FW ${rig.info.fw}`);
       if ([...$('#ed-source').options].some(o => o.value === 'active')) $('#ed-source').value = 'active';
@@ -283,18 +312,41 @@ const editor = {
     });
   },
 
+  open(slot, p) { this.preset = clone(p); this.base = clone(p); this.slot = slot; this.dirty = false; },
+
+  /** Junta ao editor o que foi gravado no SMK depois que o preset foi aberto aqui (learn). Devolve os controles mudados nos dois lados. */
+  async catchUp(slot) {
+    if (slot !== this.slot || !this.base) return [];
+    const device = await freshSlot(slot);
+    if (!device) return [];
+    const { preset, conflicts } = mergePreset(this.base, this.preset, device, [IDX.PEDAL]);
+    const changed = JSON.stringify(preset) !== JSON.stringify(this.preset);
+    Object.assign(this.preset, preset);        // o mesmo objeto: os campos na tela escrevem nele
+    if (changed) { this.renderHeader(); this.renderControl(); }
+    return conflicts.map(i => ({ i, device: device.slots[i] }));
+  },
+
+  /** Grava no slot. No slot que está aberto, primeiro junta o que o SMK mudou; controle mudado nos dois lados: o usuário escolhe. */
+  async store(slot, progress) {
+    for (const { i, device } of await this.catchUp(slot)) {
+      if (confirm(`${slotName(i)} mudou no SMK e aqui no editor. Ficar com o do SMK?\n\nOK = o do SMK. Cancelar = o do editor.`)) this.preset.slots[i] = clone(device);
+    }
+    await rig.write(slot, encodePreset(this.preset), { progress });
+    slotCache[slot] = clone(this.preset);
+    Object.assign(this, { slot, base: clone(this.preset), dirty: false });
+    this.renderControl();
+  },
+
   async load(btn) {
     const v = $('#ed-source').value;
     if (v === 'active') return this.pull(btn);
     await busy(btn, async () => {
-      if (v === 'factory') { this.preset = factoryPreset(); this.slot = null; }
-      else if (v === 'minimal') { this.preset = minimalPreset(); this.slot = null; }
+      if (v === 'factory') { this.preset = factoryPreset(); this.slot = this.base = null; }
+      else if (v === 'minimal') { this.preset = minimalPreset(); this.slot = this.base = null; }
       else {
-        const slot = v === 'active' ? 0x7F : Number(v);
-        const b = await rig.read(slot, p => { btn.textContent = `Lendo ${Math.round(p * 100)}%`; });
-        if (!b) throw Error('Esse slot está vazio.');
-        this.preset = decodeBytes(b);
-        this.slot = v === 'active' ? (rig.info.active < C.PRESET_SLOTS ? rig.info.active : null) : slot;
+        const p = await freshSlot(Number(v), x => { btn.textContent = `Lendo ${Math.round(x * 100)}%`; });
+        if (!p) throw Error('Esse slot está vazio.');
+        this.open(Number(v), p);
       }
       this.dirty = false;
       this.renderHeader(); this.renderControl();
@@ -338,18 +390,31 @@ const editor = {
   renderHeader() {
     const p = this.preset;
     const f = $('#ed-header');
+    f.replaceChildren(
+      h('label', { class: 'wide' }, 'Nome',
+        h('input', { value: p.name, maxlength: C.NAME_MAX, onchange: e => { p.name = e.target.value.toUpperCase().replace(/[^\x20-\x7E]/g, '').slice(0, C.NAME_MAX); e.target.value = p.name; } })),
+      h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: !!(p.flags & 1), onchange: e => { p.flags = e.target.checked ? p.flags | 1 : p.flags & ~1; } }), 'Abrir este preset ao ligar o SMK'),
+    );
+    this.renderSettings();
+  },
+
+  /** Configurações do SMK: as mesmas em todos os presets. */
+  renderSettings() {
+    const p = settings.data;
+    const f = $('#ed-settings');
     const num = (label, key, min, max, opts = {}) => h('label', {}, label,
       h('input', { type: 'number', min, max, value: opts.get ? opts.get() : p[key], onchange: e => { const v = Math.max(min, Math.min(max, Number(e.target.value) || 0)); opts.set ? opts.set(v) : (p[key] = v); } }));
     const choose = (label, list, get, set) => h('label', {}, label,
       h('select', { onchange: e => set(Number(e.target.value)) }, list.map((t, i) => h('option', { value: i, selected: get() === i }, t))));
+    const pedal = { sus: 'SUS', exp: 'EXP', other: p.pedal.kind === K.OFF ? 'desligado' : 'outra função' }[pedalMode(p.pedal)];
     f.replaceChildren(...[
-      h('label', { class: 'wide' }, 'Nome',
-        h('input', { value: p.name, maxlength: C.NAME_MAX, onchange: e => { p.name = e.target.value.toUpperCase().replace(/[^\x20-\x7E]/g, '').slice(0, C.NAME_MAX); e.target.value = p.name; } })),
+      rig.info && !settings.supported ? h('p', { class: 'wide' }, 'Para mudar por aqui, atualize o SMK para a 0.10.0. Na firmware atual, use o menu GLOBAL.') : null,
       choose('Canal das teclas', Array.from({ length: 16 }, (_, i) => `Canal ${i + 1}${PARTS.includes(i + 1) ? ' (parte ' + (i + 1) + ')' : ''}`), () => p.key_ch & 15, v => { p.key_ch = v; }),
-      choose('Velocity', CURVES, () => Math.min(p.vel_curve, 3), v => { p.vel_curve = v; this.renderHeader(); }),
+      choose('Velocity', CURVES, () => Math.min(p.vel_curve, 3), v => { p.vel_curve = v; this.renderSettings(); }),
       p.vel_curve === 3 ? num('Velocity fixa', 'vel_fixed', 1, 127) : null,
       num('Oitava', 'octave', -3, 3), num('Transpose', 'transpose', -12, 12),
-      h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: !!(p.flags & 1), onchange: e => { p.flags = e.target.checked ? p.flags | 1 : p.flags & ~1; } }), 'Abrir este preset ao ligar o SMK'),
+      h('fieldset', {}, h('legend', {}, 'Pedal'),
+        h('button', { type: 'button', class: 'wide', onclick: () => this.pick('pedal', 0) }, `Configurar o pedal (${pedal})`)),
       h('fieldset', {}, h('legend', {}, 'Arpejador'),
         choose('Modo', ARP_MODES, () => (p.arp_mode < 5 ? p.arp_mode : 0), v => { p.arp_mode = v; }),
         choose('Nota', ARP_DIVS, () => (p.arp_div < 6 ? (p.arp_div + 3) % 6 : 3), v => { p.arp_div = (v + 3) % 6; }),
@@ -406,7 +471,8 @@ const editor = {
       f.replaceChildren(h('p', { class: 'wide' }, `Função fixa da firmware: ${FIXED[s.id] ?? 'sem função.'}${extra}`));
       return;
     }
-    const slot = this.preset.slots[idx];
+    const slot = s.kind === 'pedal' ? settings.data.pedal : this.preset.slots[idx];
+    if (s.kind === 'pedal' && pedalMode(slot) !== 'other') { f.replaceChildren(...this.pedalFields(slot)); return; }
     const set = (k, v, redraw = false) => { slot[k] = v; if (redraw) this.renderControl(); };
     const isPad = s.kind === 'pad', isBtn = s.kind === 'button' || s.kind === 'pedal' || isPad;
     const kinds = [
@@ -416,6 +482,7 @@ const editor = {
     const fx = fxOf(slot);
     const kindValue = slot.kind === K.TEMPLATE && fx ? 'fx' : String(slot.kind);
     const fields = [];
+    if (s.kind === 'pedal') fields.push(this.pedalModeField(slot));
     fields.push(h('label', {}, 'Função', h('select', {
       onchange: e => {
         const v = e.target.value;
@@ -466,8 +533,8 @@ const editor = {
     if (slot.kind !== K.OFF) {
       const what = isPad ? 'Remover do pad' : s.kind === 'button' ? 'Remover do botão' : 'Desligar este controle';
       fields.push(h('div', { class: 'wide' }, h('button', { type: 'button', class: 'danger', onclick: () => {
-        this.preset.slots[idx] = emptySlot();          // desligado, sem cor: o pad fica apagado
-        this.renderControl(); editorChanged();
+        Object.assign(slot, emptySlot());              // desligado, sem cor: o pad fica apagado
+        this.renderControl(); s.kind === 'pedal' ? settingsChanged() : editorChanged();
         toast(isPad ? `Pad ${s.id + 1} vazio` : 'Controle desligado');
       } }, what)));
     }
@@ -477,6 +544,64 @@ const editor = {
     }
     if (s.kind === 'button' && s.id === 6 && slot.kind === K.OFF) fields.push(h('p', { class: 'wide' }, 'Desligado, o ARP funciona como arpejador. Dê outra função para usar o botão para outra coisa.'));
     f.replaceChildren(...fields);
+  },
+
+  pedalModeField(slot) {
+    const mode = pedalMode(slot);
+    return h('label', { class: 'wide' }, 'Pedal', h('select', { onchange: e => {
+      const v = e.target.value;
+      if (v === 'other') { slot.mode = M.TOGGLE; slot.nsteps = 0; slot.flags = 0; }
+      else {
+        if (mode === 'other') Object.assign(slot, emptySlot());
+        if (slot.min > slot.max) slot.flags ^= C.FLAG.INVERT;      // invertido do jeito antigo
+        if (slot.min >= slot.max) Object.assign(slot, { min: 0, max: 127 });
+        Object.assign(slot, { kind: K.CC }, v === 'exp' ? { mode: M.ABS, param: C.PEDAL_EXP_CC } : { mode: M.MOMENTARY, param: 64 });
+      }
+      this.renderControl(); this.renderSettings();
+    } }, [['sus', 'SUS: sustain, liga e desliga (CC64)'], ['exp', 'EXP: expressão, contínuo'], ['other', 'Outra função ou desligado']]
+      .map(([v, t]) => h('option', { value: v, selected: v === mode }, t))));
+  },
+
+  /** Mesmas opções da parte PEDAL do menu GLOBAL, mais a combinação livre de canais. */
+  pedalFields(slot) {
+    const exp = pedalMode(slot) === 'exp', follows = pedalFollows(slot), key = settings.data.key_ch & 15;
+    const mask = slotMask(slot, key), inverted = !!(slot.flags & C.FLAG.INVERT) !== (!exp && slot.min > slot.max);
+    const redraw = () => this.renderControl();
+    const fields = [h('p', { class: 'wide' }, 'O pedal vale para todos os presets. Grave com “Salvar configurações”.'), this.pedalModeField(slot)];
+    fields.push(h('label', {}, 'Canal', h('select', { onchange: e => {
+      setPedalMask(slot, { key: null, all: C.PEDAL_ALL, pick: 1 << key }[e.target.value]); redraw();
+    } }, [['key', 'O das teclas', follows], ['all', 'ALL (1 a 7 e 10)', !follows && mask === C.PEDAL_ALL], ['pick', 'Só os marcados', !follows && mask !== C.PEDAL_ALL]]
+      .map(([v, t, selected]) => h('option', { value: v, selected }, t)))));
+    if (!follows) {
+      const channels = Array.from({ length: 16 }, (_, i) => i).filter(i => (C.PEDAL_ALL | mask) >> i & 1);
+      fields.push(h('fieldset', { class: 'channels' }, h('legend', {}, 'Canais que recebem o pedal'),
+        channels.map(i => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!(mask >> i & 1), onchange: e => {
+          const m = e.target.checked ? mask | 1 << i : mask & ~(1 << i);
+          if (!m) fail(Error('Deixe pelo menos um canal marcado.')); else setPedalMask(slot, m);
+          redraw();
+        } }), String(i + 1)))));
+    }
+    if (exp) {
+      const ccs = Array.from({ length: 95 }, (_, i) => i + 1).filter(n => !C.PEDAL_EXP_BAD.includes(n));
+      if (!ccs.includes(slot.param)) ccs.push(slot.param);
+      fields.push(h('label', {}, 'CC do EXP', h('select', { onchange: e => { slot.param = Number(e.target.value); } },
+        ccs.map(n => h('option', { value: n, selected: slot.param === n }, CC_NAMES[n] ? `${n} · ${CC_NAMES[n]}` : String(n))))));
+      const limit = (label, k) => h('label', {}, label, h('input', { type: 'number', min: 0, max: 127, value: slot[k], onchange: e => {
+        const next = { min: slot.min, max: slot.max, [k]: clamp7(e.target.value) };
+        if (next.max - next.min < C.PEDAL_CAL_MIN) fail(Error(`O máximo precisa ficar pelo menos ${C.PEDAL_CAL_MIN} acima do mínimo.`));
+        else Object.assign(slot, next);
+        redraw();
+      } }));
+      fields.push(limit('Calibração: mínimo', 'min'), limit('Calibração: máximo', 'max'));
+    }
+    fields.push(h('label', {}, 'Polaridade', h('select', { onchange: () => {
+      Object.assign(slot, { flags: slot.flags ^ C.FLAG.INVERT, min: 127 - slot.max, max: 127 - slot.min }); redraw();   // a calibração espelha junto
+    } }, [['Normal', false], ['Invertida', true]].map(([t, v]) => h('option', { selected: inverted === v }, t)))));
+    fields.push(h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: !!(slot.flags & C.FLAG.SUS_XPS), onchange: e => {
+      slot.flags = e.target.checked ? slot.flags | C.FLAG.SUS_XPS : slot.flags & ~C.FLAG.SUS_XPS;
+    } }), 'Sus XPS: repassa a estes canais o sustain do pedal ligado no XPS'));
+    if (exp) fields.push(h('p', { class: 'wide' }, 'Para calibrar pisando no pedal, use GLOBAL > PEDAL CALIB no SMK.'));
+    return fields;
   },
 
   toneFields(slot) {
@@ -493,7 +618,7 @@ const editor = {
         else if (!(slot.r | slot.g | slot.b)) Object.assign(slot, { r: 0, g: 120, b: 255 });
         setName(t.name);
         if (rig.xpsOut) {     // troca também no XPS para ouvir
-          const ch = slot.ch === C.CH_KEY ? this.preset.key_ch & 15 : slot.ch & 15;
+          const ch = slot.ch === C.CH_KEY ? settings.data.key_ch & 15 : slot.ch & 15;
           try { rig.sendXps([0xB0 | ch, 0, t.msb]); rig.sendXps([0xB0 | ch, 32, t.lsb]); rig.sendXps([0xC0 | ch, t.pc]); } catch {}
         }
         this.renderControl();
@@ -514,6 +639,9 @@ const editor = {
   },
 };
 
+const slotName = i => (i < IDX.FADER ? `Knob ${(i & 7) + 1} (banco ${(i >> 3) + 1})` : i < IDX.PAD ? `Fader ${((i - IDX.FADER) & 3) + 1} (banco ${((i - IDX.FADER) >> 2) + 1})` :
+  i < IDX.PITCH ? `Pad ${((i - IDX.PAD) & 15) + 1} (banco ${((i - IDX.PAD) >> 4) + 1})` : i >= IDX.BUTTON ? `Botão ${C.BUTTON_NAMES[i - IDX.BUTTON]}` :
+  ['Pitch bend', 'Modulação', 'Pedal', 'Pressão dos pads'][i - IDX.PITCH]);
 const clamp7 = v => Math.max(0, Math.min(127, Number(v) || 0));
 const rgbHex = s => '#' + [s.r, s.g, s.b].map(v => v.toString(16).padStart(2, '0')).join('');
 // Delay/reverb geral do XPS: F0 41 10 01 06 09 12 [início checksum] 00 00 0x 02 [valor] [checksum] F7
@@ -557,8 +685,7 @@ $('#ed-store').onclick = e => {
       editor.preset.flags &= ~1; editor.renderHeader();
       toast('A cópia não abre ao ligar: o original continua sendo o de abertura.');
     }
-    await rig.write(slot, encodePreset(editor.preset), { progress: p => { btn.textContent = `Gravando ${Math.round(p * 100)}%`; } });
-    editor.slot = slot; slotCache[slot] = clone(editor.preset);
+    await editor.store(slot, p => { btn.textContent = `Gravando ${Math.round(p * 100)}%`; });
     rig.info = await rig.identify(); await loadLivePreset(); renderState(); renderSlots(); editor.sources();
     toast(`Salvo no slot ${slot + 1}`);
   });
@@ -571,6 +698,7 @@ async function autoSend() {
   autoBusy = true;
   try {
     const slot = rig.info.active < C.PRESET_SLOTS ? rig.info.active : 0;
+    await editor.catchUp(slot);       // sem isto, um tone do learn gravado agora há pouco sumiria do preset ativo
     await rig.write(slot, encodePreset(editor.preset), { live: true });
     live.preset = clone(editor.preset); paintPads();
   } catch (e) { fail(e); } finally {
@@ -579,7 +707,24 @@ async function autoSend() {
   }
 }
 function editorChanged() { editor.dirty = true; clearTimeout(autoTimer); autoTimer = setTimeout(autoSend, 400); }
-$('#tab-editor').addEventListener('change', e => { if (!e.target.closest('.editor-bar')) editorChanged(); });
+let settingsTimer = null;
+function settingsChanged() {
+  settings.dirty = true;
+  clearTimeout(settingsTimer);
+  if ($('#ed-auto').checked && settings.supported) settingsTimer = setTimeout(() => rig.writeGlobals(settings.data, { live: true }).catch(fail), 400);
+}
+// captura: roda antes de o campo se redesenhar, com o elemento ainda no lugar
+$('#tab-editor').addEventListener('change', e => {
+  if (e.target.closest('.editor-bar')) return;
+  if (e.target.closest('#ed-settings') || (e.target.closest('#ed-control') && editor.sel?.kind === 'pedal')) settingsChanged(); else editorChanged();
+}, true);
+$('#set-store').onclick = e => busy(e.currentTarget, async () => {
+  clearTimeout(settingsTimer);
+  await settings.store();
+  editor.renderSettings();
+  toast('Configurações salvas. Valem para todos os presets.');
+});
+$('#t-editor').addEventListener('click', () => { settings.pull().catch(() => {}); });    // o menu GLOBAL pode ter mudado algo
 $('#tab-editor').addEventListener('click', e => { if (e.target.closest('.tb-tone')) editorChanged(); });
 $('#ed-auto').addEventListener('change', e => {
   if (e.target.checked && !rig.info) { e.target.checked = false; fail(Error('Conecte o SMK para mandar as mudanças na hora.')); return; }
@@ -590,6 +735,7 @@ $('#ed-live').onclick = e => {
   const btn = e.currentTarget;
   busy(btn, async () => {
     const slot = rig.info.active < C.PRESET_SLOTS ? rig.info.active : 0;
+    await editor.catchUp(slot);
     await rig.write(slot, encodePreset(editor.preset), { live: true, progress: p => { btn.textContent = `Enviando ${Math.round(p * 100)}%`; } });
     live.preset = clone(editor.preset); paintPads();
     toast('No SMK agora, sem gravar. Desligar ou trocar de preset volta ao que estava salvo.');
@@ -605,7 +751,7 @@ $('#ed-file').onchange = async e => {
     const j = JSON.parse(await file.text());
     const hexs = j.hex ?? Object.values(j.slots ?? {})[0]?.hex;
     if (!hexs) throw Error('Arquivo sem preset.');
-    editor.preset = decodeBytes(fromHex(hexs)); editor.slot = null;
+    editor.preset = decodeBytes(fromHex(hexs)); editor.slot = editor.base = null;
     editor.renderHeader(); editor.renderControl(); toast(`Aberto: ${editor.preset.name}`);
   } catch (err) { fail(Error(`Não consegui abrir: ${err.message}`)); }
 };
@@ -632,7 +778,7 @@ function renderSlots() {
     const nTones = p.slots.slice(IDX.PAD, IDX.PAD + 32).filter(s => s.kind === K.PROGRAM).length;
     return h('li', { class: `slot${active ? ' active' : ''}` },
       h('header', {}, h('h3', {}, p.name || '(sem nome)'), h('span', { class: 'num' }, `Slot ${i + 1}`)),
-      h('p', { class: 'meta' }, h('span', {}, `Canal ${(p.key_ch & 15) + 1}, ${nTones} tones nos pads`),
+      h('p', { class: 'meta' }, h('span', {}, `${nTones} tones nos pads`),
         p.flags & 1 ? h('span', { class: 'tag' }, 'abre ao ligar') : null, active ? h('span', { class: 'tag' }, 'ativo') : null),
       h('div', { class: 'pads', 'aria-hidden': 'true' }, pads),
       h('div', { class: 'actions' },
@@ -650,8 +796,7 @@ async function readSlots(btn) {
   await busy(btn, async () => {
     for (let i = 0; i < C.PRESET_SLOTS; i++) {
       btn.textContent = `Lendo slot ${i + 1}…`;
-      const b = await rig.read(i);
-      slotCache[i] = b ? decodeBytes(b) : null;
+      await freshSlot(i);
       renderSlots();
     }
     editor.sources();
@@ -659,6 +804,8 @@ async function readSlots(btn) {
 }
 
 async function putSlot(i, p) { await rig.write(i, encodePreset(p)); slotCache[i] = clone(p); }
+/** Troca o conteúdo todo do slot: se ele está aberto no editor, salvar de lá passa a gravar por cima, sem juntar. */
+async function replaceSlot(i, p) { await putSlot(i, p); if (editor.slot === i) editor.base = null; }
 function askSlot(text, not) {
   const v = prompt(text);
   if (v == null) return null;
@@ -668,19 +815,21 @@ function askSlot(text, not) {
 }
 
 async function slotAction(what, i) {
-  const p = slotCache[i];
   await busy(null, async () => {
-    if (what === 'open') { editor.preset = clone(p); editor.slot = i; editor.renderHeader(); editor.renderControl(); showTab($('#t-editor')); return; }
+    // relê antes de copiar ou regravar: o slot pode ter mudado no SMK (learn)
+    const p = ['select', 'paste', 'clear'].includes(what) ? slotCache[i] : await freshSlot(i);
+    if (!p && !['select', 'paste', 'clear'].includes(what)) { renderSlots(); throw Error('Esse slot está vazio.'); }
+    if (what === 'open') { editor.open(i, p); editor.renderHeader(); editor.renderControl(); showTab($('#t-editor')); return; }
     if (what === 'select') { await rig.select(i); toast(`Slot ${i + 1} ativo`); }
-    if (what === 'paste') { await putSlot(i, editor.preset); toast(`Editor salvo no slot ${i + 1}`); }
+    if (what === 'paste') { await editor.store(i); toast(`Editor salvo no slot ${i + 1}`); }
     if (what === 'copy') {
       const d = askSlot(`Copiar “${p.name}” para qual slot?`, i); if (d == null) return;
-      const c = clone(p); c.flags &= ~1; await putSlot(d, c); toast(`Copiado para o slot ${d + 1}`);
+      const c = clone(p); c.flags &= ~1; await replaceSlot(d, c); toast(`Copiado para o slot ${d + 1}`);
     }
     if (what === 'swap') {
       const d = askSlot(`Trocar o slot ${i + 1} com qual?`, i); if (d == null) return;
-      const other = slotCache[d] === undefined ? (await rig.read(d).then(b => (b ? decodeBytes(b) : null))) : slotCache[d];
-      await putSlot(d, p); await putSlot(i, other ?? minimalPreset()); toast(`Slots ${i + 1} e ${d + 1} trocados`);
+      const other = await freshSlot(d);
+      await replaceSlot(d, p); await replaceSlot(i, other ?? minimalPreset()); toast(`Slots ${i + 1} e ${d + 1} trocados`);
     }
     if (what === 'rename') {
       const n = prompt('Novo nome (até 16 letras):', p.name); if (n == null) return;
@@ -688,7 +837,7 @@ async function slotAction(what, i) {
     }
     if (what === 'boot') {
       for (let k = 0; k < C.PRESET_SLOTS; k++) {
-        const q = slotCache[k];
+        const q = k === i ? p : await freshSlot(k);
         if (!q) continue;
         const want = k === i ? 1 : 0;
         if ((q.flags & 1) !== want) { const c = clone(q); c.flags = (c.flags & ~1) | want; await putSlot(k, c); }
@@ -697,7 +846,7 @@ async function slotAction(what, i) {
     }
     if (what === 'clear') {
       if (!confirm(`Esvaziar o slot ${i + 1} (“${p.name}”)? Ele fica só com teclas e rodas.`)) return;
-      await putSlot(i, minimalPreset()); toast(`Slot ${i + 1} esvaziado`);
+      await replaceSlot(i, minimalPreset()); toast(`Slot ${i + 1} esvaziado`);
     }
     rig.info = await rig.identify(); await loadLivePreset(); renderState(); renderSlots(); editor.sources();
   });
@@ -705,11 +854,13 @@ async function slotAction(what, i) {
 
 $('#sl-refresh').onclick = e => readSlots(e.currentTarget);
 $('#sl-backup').onclick = e => busy(e.currentTarget, async () => {
-  if (slotCache.includes(undefined)) await readSlots(e.currentTarget);
+  const btn = e.currentTarget ?? $('#sl-backup');
+  for (let i = 0; i < C.PRESET_SLOTS; i++) { btn.textContent = `Lendo slot ${i + 1}…`; await freshSlot(i); }
+  renderSlots(); editor.sources();
   const slots = {};
   slotCache.forEach((p, i) => { if (p) slots[i] = { name: p.name, hex: toHex(encodePreset(p)) }; });
   const d = new Date().toISOString().slice(0, 10);
-  download(`smk-backup-${d}.json`, { firmware: rig.info?.fw, schema: C.SCHEMA_VERSION, slots });
+  download(`smk-backup-${d}.json`, { firmware: rig.info?.fw, schema: C.SCHEMA_VERSION, globals: settings.supported ? toHex(encodeGlobals(await rig.readGlobals())) : undefined, slots });
   toast(`${Object.keys(slots).length} presets no backup`);
 });
 $('#sl-restore').onclick = () => $('#sl-file').click();
@@ -720,12 +871,13 @@ $('#sl-file').onchange = async e => {
     const j = JSON.parse(await file.text());
     const entries = Object.entries(j.slots ?? {});
     if (!entries.length) throw Error('Backup sem presets.');
-    if (!confirm(`Gravar ${entries.length} presets do backup por cima dos slots atuais?`)) return;
+    if (!confirm(`Gravar ${entries.length} presets do backup por cima dos slots atuais${j.globals ? ', e as configurações do SMK' : ''}?`)) return;
     for (const [k, v] of entries) {
       $('#sl-restore').textContent = `Gravando slot ${Number(k) + 1}…`;
-      await putSlot(Number(k), decodeBytes(fromHex(v.hex)));
+      await replaceSlot(Number(k), decodeBytes(fromHex(v.hex)));
       renderSlots();
     }
+    if (j.globals && settings.supported) { await rig.writeGlobals(decodeGlobals([...fromHex(j.globals)])); settings.dirty = false; await settings.pull(); }
     rig.info = await rig.identify(); await loadLivePreset(); renderState(); editor.sources();
     toast('Backup restaurado');
   });
@@ -808,7 +960,7 @@ $('#xps-model').onchange = async e => {
   editor.sources(); editor.renderHeader(); editor.renderControl();
   renderSlots(); renderPorts(); renderState(); paintPads();
   smk.setScreen('XPS-10X/60', 'aguardando');
-  ['#ed-pull', '#ed-live', '#ed-store', '#sl-refresh', '#sl-backup'].forEach(s => $(s).setAttribute('data-needs', 'smk'));
+  ['#ed-pull', '#ed-live', '#ed-store', '#set-store', '#sl-refresh', '#sl-backup'].forEach(s => $(s).setAttribute('data-needs', 'smk'));
   renderState();
   if (!rig.supported) {
     const n = $('#notice'); n.hidden = false;

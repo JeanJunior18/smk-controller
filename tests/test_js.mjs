@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import * as S from '../web/contract/smk_contract.js';
 import { toneCode, parseToneCode } from '../web/js/xps.js';
+import { mergePreset, mergeSettings } from '../web/js/merge.js';
 import { compareVersions, firmwareNotice } from '../web/js/firmware.js';
 
 const V = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
@@ -27,6 +28,42 @@ V.slots.forEach((s, i) => {
   const key = s.slot ? 6 : preset.key_ch;
   check(eq(S.renderSlot(slot, s.value, key), s.out), `slot vetor ${i}`);
 });
+
+V.pedal.forEach((p, i) => {
+  const s = S.decodeSlot(Uint8Array.from(p.slot));
+  check(S.slotMask(s, 6) === p.mask, `pedal canais ${i}`);
+  check(p.exp.every((v, raw) => S.pedalExp(s, raw) === v), `pedal exp ${i}`);
+});
+
+// pedal: canais e modo no editor
+{ const s = S.emptySlot(); s.kind = C.KIND.CC;
+  for (const [m, k, want] of [[null, 6, 64], [C.PEDAL_ALL, 6, C.PEDAL_ALL], [0x70, 6, 0x70], [1 << 9, 6, 512], [0x8001, 6, 0x8001]]) {
+    S.setPedalMask(s, m);
+    const back = S.decodeSlot(S.encodeSlot(s));
+    check(S.slotMask(back, k) === want && S.pedalFollows(back) === (m === null), `setPedalMask ${m}`);
+  }
+  const mode = (param, m) => S.pedalMode({ ...s, param, mode: C.MODE[m] });
+  check(mode(64, 'MOMENTARY') === 'sus' && mode(11, 'ABS') === 'exp' && mode(0, 'ABS') === 'other' && mode(32, 'ABS') === 'other' && mode(11, 'MOMENTARY') === 'other' && mode(64, 'TOGGLE') === 'other', 'pedalMode');
+  check(S.pedalMode(preset.slots[58]) === 'sus' && S.pedalFollows(preset.slots[58]), 'pedal do preset padrão'); }
+
+// configurações do aparelho
+{ const g = S.globalsOf(preset);
+  check(eq(S.globalsFrame(g, true), V.globals_frame), 'frame GLOBALS');
+  const back = S.parseReply(V.globals_frame);
+  check(back.type === 'globals' && JSON.stringify(back.globals) === JSON.stringify(g), 'parse GLOBALS');
+  g.octave = -2; g.transpose = -5;
+  check(S.decodeGlobals(S.encodeGlobals(g)).octave === -2 && S.decodeGlobals(S.encodeGlobals(g)).transpose === -5, 'GLOBALS com sinal'); }
+
+// learn no SMK com o preset aberto no editor
+{ const base = S.decodePreset(V.preset), mine = structuredClone(base), dev = structuredClone(base);
+  dev.slots[30].param = 99; mine.slots[2].param = 20; mine.name = 'NOVO'; dev.slots[58].param = 1;
+  let m = mergePreset(base, mine, dev, [58]);
+  check(m.preset.slots[30].param === 99 && m.preset.slots[2].param === 20 && m.preset.name === 'NOVO' && m.preset.slots[58].param === 64 && !m.conflicts.length, 'merge: learn e editor juntos');
+  mine.slots[30].param = 50; m = mergePreset(base, mine, dev, [58]);
+  check(eq(m.conflicts, [30]) && m.preset.slots[30].param === 50, 'merge: conflito avisa');
+  mine.slots[30].param = 99; check(!mergePreset(base, mine, dev, [58]).conflicts.length, 'merge: mesma mudança não é conflito');
+  const g = S.globalsOf(base), a = { ...structuredClone(g), key_ch: 1 }, b = { ...structuredClone(g), transpose: 3 }, r = mergeSettings(g, a, b);
+  check(r.key_ch === 1 && r.transpose === 3, 'merge das configurações'); }
 
 const frames = S.writePresetFrames(2, Uint8Array.from(V.preset), false);
 frames.forEach((f, i) => check(eq(f, V.frames[i]), 'frame ' + i));

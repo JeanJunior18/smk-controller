@@ -72,6 +72,15 @@ static int last_ack(uint8_t want_cmd)
     return -1;
 }
 
+/* registro das configurações do aparelho na flash: key_ch..arp_gate (9 bytes) + slot PEDAL */
+static const uint8_t *gcfg(void) { return flash + CTL_FIRST_SECTOR * 4096 + 4000 + 4; }
+static void set_globals(const uint8_t *preset, int store)
+{
+    uint8_t g[SMK_GLOBALS_SIZE], f[SMK_MAX_TX];
+    smk_globals_get(preset, g);
+    send_frame(f, (size_t)smk_frame_globals((uint8_t)store, g, f, sizeof f));
+}
+
 static void write_preset(uint8_t slot, const uint8_t *p, int store)
 {
     uint8_t f[SMK_MAX_TX];
@@ -121,7 +130,7 @@ int main(void)
       ctl_init(); ctl_poll(); ctl_view_get(&dv);
       CHECK(dv.slot == 0x7F && !memcmp(s0, sec, sizeof s0), "preset ilegível não é apagado no boot");
       TAP(10); ctl_control_event(SMK37_ENCODER, 0, 1); TAP(10); ctl_poll(); ctl_view_get(&dv);
-      CHECK(dv.slot == 0 && smk_preset_check(sec, SMK_PRESET_SIZE) == SMK_ERR_OK && sec[SMK_P_KEY_CH] == 7, "padrão só na RAM: GLOBAL grava no preset 1");
+      CHECK(dv.slot == 0 && smk_preset_check(sec, SMK_PRESET_SIZE) == SMK_ERR_OK && gcfg()[0] == 5, "padrão só na RAM: GLOBAL grava no preset 1; o canal 5 escolhido antes não se perde");
 
       /* Outro preset na flash: não instala nada no slot 0 */
       fm1_flash_erase(CTL_FIRST_SECTOR * 4096); memcpy(sec + 2 * 4096, smk_default_preset, SMK_PRESET_SIZE);
@@ -404,7 +413,7 @@ int main(void)
     ctl_view_get(&v);
     CHECK(v.global && v.gsel == 0 && v.gval[CTL_G_KEYCH] == 6 && (ctl_led_mask() & (1u << 10)), "global: abre no canal 7");
     clear(); ctl_control_event(SMK37_ENCODER, 3, -2);
-    CHECK(usb_n == 0, "global: knob não manda CC com o menu aberto");
+    CHECK(usb_n == 3 && usb[0] == 0xB6 && usb[1] == 64 && usb[2] == 0, "global: trocar o canal das teclas só solta o sustain do antigo");
     clear(); ctl_control_event(SMK37_KEY, 0, 90); ctl_control_event(SMK37_KEY, 0, 0);
     CHECK(usb_n >= 3 && usb[0] == 0x94, "global: teclas já tocam no canal 5");
     PRESS(3); ctl_control_event(SMK37_ENCODER, 0, 5);           /* curva: satura em FIXA */
@@ -419,7 +428,7 @@ int main(void)
     ctl_view_get(&v);
     { const uint8_t *fp = flash + (CTL_FIRST_SECTOR + 1) * 4096;
       CHECK(!v.global && !strcmp(v.action, "CONFIG SALVA") && smk_preset_check(fp, SMK_PRESET_SIZE) == SMK_ERR_OK &&
-            fp[SMK_P_KEY_CH] == 4 && fp[SMK_P_VEL_CURVE] == SMK_VEL_FIXED && fp[SMK_P_VEL_FIXED] == 60, "global: salvo no slot 1"); }
+            gcfg()[0] == 4 && gcfg()[1] == SMK_VEL_FIXED && gcfg()[2] == 60, "global: salvo no aparelho"); }
     /* Pads e knobs seguem o canal escolhido no GLOBAL; o banco 2 dos knobs é por parte e não muda */
     clear(); ctl_control_event(SMK37_PAD, 2, 100); ctl_control_event(SMK37_PAD, 2, 0);
     ctl_view_get(&v);
@@ -513,8 +522,7 @@ int main(void)
       ctl_view_get(&v);
       CHECK(v.gsel == CTL_G_ARP_DIV && v.arp_mode == 1 && v.arp_div == 1, "arp: menu muda modo e nota");
       PRESS(10); ctl_poll();
-      { const uint8_t *fp = flash + (CTL_FIRST_SECTOR + 1) * 4096;
-        CHECK(fp[SMK_P_ARP_MODE] == 1 && fp[SMK_P_ARP_DIV] == 4, "arp: config salva no preset (1/8 = byte 4)"); }
+      CHECK(gcfg()[SMK_P_ARP_MODE - SMK_GLOBALS_HDR] == 1 && gcfg()[SMK_P_ARP_DIV - SMK_GLOBALS_HDR] == 4, "arp: config salva no aparelho (1/8 = byte 4)");
       ctl_control_event(SMK37_KEY, 0, 100); ctl_control_event(SMK37_KEY, 4, 100); ctl_poll();
       clear(); CLOCK(6);
       CHECK(usb_n == 0 || usb[0] == 0x84, "arp: 1/8 não toca em 6 pulsos");
@@ -636,6 +644,132 @@ int main(void)
       ctl_init(); ctl_poll();
       CHECK(bt_last == 0, "bt: OFF no menu, boot desligado");
     }
+
+    /* Pedal: menu, calibração, sustain do XPS, antieco, pânico, troca de preset e tela */
+    { struct ctl_view b; const uint8_t s1 = 1, s0n = 0;
+      static uint8_t q[SMK_PRESET_SIZE];
+      const uint8_t *fs = gcfg() + SMK_GLOBALS_HDR_LEN;
+      memcpy(q, smk_default_preset, sizeof q);
+      write_preset(0, q, 1); write_preset(1, q, 1); set_globals(q, 1); cmd(SMK_CMD_SELECT, &s1, 1);
+#define PEDAL(x) ctl_control_event(SMK37_PEDAL, 0, x)
+#define KNOB(d) ctl_control_event(SMK37_ENCODER, 0, d)
+#define XSUS(ch, val) do { const uint8_t x_[3] = { 0xB0 | (ch), 64, val }; ctl_midi_in(FM1_MIDI_USB, x_, 3); ctl_poll(); } while (0)
+      PEDAL(0); now_ms += 100;
+      clear(); XSUS(4, 127);
+      CHECK(usb_n == 0, "pedal: SUS DO XPS desligado ignora o CC64");
+      PRESS(10); for (int i = 0; i < CTL_G_PED_MODE; ++i) PRESS(3);
+      ctl_view_get(&b); CHECK(b.gsel == CTL_G_PED_MODE && b.gval[CTL_G_PED_MODE] == CTL_PEDAL_SUS && b.gval[CTL_G_PED_CH] == CTL_PCH_KEYS, "pedal: começa em SUS/TECLAS");
+      PRESS(3); PEDAL(127); clear(); KNOB(1);                             /* canal ALL com o pedal pisado */
+      CHECK(usb_n == 3 && usb[0] == 0xB6 && usb[1] == 64 && usb[2] == 0, "pedal: trocar canal solta no antigo");
+      PEDAL(0); clear(); PEDAL(127);
+      CHECK(usb_msgs == 8 && usb[0] == 0xB0 && usb[18] == 0xB6 && usb[21] == 0xB9 && usb[23] == 127, "pedal: ALL manda 8 mensagens");
+      ctl_view_get(&b); CHECK(b.sustain && !strcmp(b.action, "SUSTAIN ON SMK") && b.gval[CTL_G_PED_CH] == CTL_PCH_ALL, "pedal: tela SUS SMK");
+      PEDAL(0); PRESS(3); clear(); KNOB(5); ctl_view_get(&b);
+      CHECK(usb_n == 0 && b.gval[CTL_G_PED_CC] == 64, "pedal: CC não muda em SUS");
+      PRESS(2); PRESS(2); KNOB(1); PRESS(3); PRESS(3); ctl_view_get(&b);
+      CHECK(b.gval[CTL_G_PED_MODE] == CTL_PEDAL_EXP && b.gval[CTL_G_PED_CC] == 11, "pedal: EXP começa no CC11");
+      KNOB(21); ctl_view_get(&b); CHECK(b.gval[CTL_G_PED_CC] == 33, "pedal: pula o CC32");
+      KNOB(-1); ctl_view_get(&b); CHECK(b.gval[CTL_G_PED_CC] == 31, "pedal: pula o CC32 para trás");
+      KNOB(32); ctl_view_get(&b); CHECK(b.gval[CTL_G_PED_CC] == 63, "pedal: CC63");
+      KNOB(1); ctl_view_get(&b); CHECK(b.gval[CTL_G_PED_CC] == 65, "pedal: pula o CC64");
+      KNOB(-100); ctl_view_get(&b); CHECK(b.gval[CTL_G_PED_CC] == 1, "pedal: CC mínimo 1");
+      KNOB(10);
+      /* calibração: curso 20..100 */
+      PRESS(3); PRESS(3); now_ms += 1000; PEDAL(20); KNOB(1); KNOB(1); ctl_view_get(&b);
+      CHECK(b.cal_state == CTL_CAL_PEDAL, "calib: o mesmo giro não termina");
+      clear(); PEDAL(100); PEDAL(20); ctl_view_get(&b);
+      CHECK(usb_n == 0 && b.wraw[0] == 20 && b.wraw[1] == 80, "calib: só mede");
+      now_ms += 1000; KNOB(1); KNOB(1); ctl_view_get(&b);
+      CHECK(!b.cal_state && b.gval[CTL_G_PED_CAL] == 1 && !strcmp(b.action, "PEDAL CALIBRADO"), "calib: salva e não recomeça no mesmo giro");
+      clear(); PEDAL(60); CHECK(usb_msgs == 8 && usb[1] == 11 && usb[2] == 64, "calib: meio do curso = 64");
+      ctl_view_get(&b); CHECK(!strcmp(b.action, "EXPR") && b.value == 64, "pedal: tela EXPR");
+      now_ms += 1000; KNOB(1); PEDAL(70); now_ms += 1000; KNOB(1); ctl_view_get(&b);
+      CHECK(!strcmp(b.action, "CALIB RECUSADA") && b.gval[CTL_G_PED_CAL] == 1, "calib: curso curto é recusado");
+      now_ms += 1000; KNOB(1); PRESS(10); ctl_view_get(&b); CHECK(b.global && !b.cal_state, "calib: GLOBAL cancela sem sair");
+      clear(); PEDAL(100); CHECK(usb[2] == 127, "calib: recusada mantém os limites");
+      /* polaridade espelha a calibração */
+      PRESS(2); KNOB(1); clear(); PEDAL(20); CHECK(usb_msgs == 8 && usb[2] == 127, "polaridade: repouso = 127");
+      clear(); PEDAL(60); CHECK(usb[2] == 64, "polaridade: meio continua no meio"); KNOB(-1);
+      PRESS(3); PRESS(3); KNOB(1); PRESS(10); ctl_poll(); ctl_view_get(&b);
+      CHECK(!strcmp(b.action, "CONFIG SALVA") && fs[SMK_S_MODE] == SMK_MODE_ABS && fs[SMK_S_PARAM] == 11 && fs[SMK_S_MIN] == 20 && fs[SMK_S_MAX] == 100 &&
+            fs[SMK_S_FLAGS] == SMK_FLAG_SUS_XPS && fs[SMK_S_NSTEPS] == 2 && fs[SMK_S_STEPS] == 0x7F && fs[SMK_S_STEPS + 1] == 2, "pedal: salvo no aparelho");
+      /* caso principal: EXP no SMK + sustain do XPS */
+      now_ms += 100; clear(); XSUS(6, 127); ctl_view_get(&b);
+      CHECK(usb_msgs == 8 && usb[1] == 64 && usb[2] == 127 && !strcmp(b.action, "SUSTAIN ON XPS") && b.sustain, "xps: sustain em ALL");
+      clear(); XSUS(4, 127); CHECK(usb_n == 0, "xps: repetido não reenvia");
+      clear(); PEDAL(90); CHECK(usb_msgs == 8 && usb[1] == 11, "xps: EXP e sustain juntos");
+      now_ms += 100; clear(); XSUS(2, 0); CHECK(usb_msgs == 8 && usb[2] == 0, "xps: solta");
+      clear(); XSUS(2, 0); now_ms += 5; XSUS(3, 127);
+      CHECK(usb_msgs == 8 && usb[2] == 127, "antieco: valor diferente passa");
+      now_ms += 100; XSUS(6, 0); now_ms += 100;
+      /* pânico (CHORD) com tudo ligado */
+      PRESS(13); XSUS(6, 127); clear(); PRESS(9); ctl_view_get(&b);
+      CHECK(!b.sustain && !strcmp(b.action, "PANICO") && !(ctl_led_mask() & (1u << 13)), "pânico: solta pedal, XPS e PARAM");
+      { unsigned z = 0, e = 0; for (size_t i = 0; i + 2 < usb_n; i += 3) { if (usb[i + 1] == 64 && !usb[i + 2]) z |= 1u << (usb[i] & 15); if (usb[i + 1] == 11 && usb[i + 2] == 127) e |= 1u << (usb[i] & 15); }
+        CHECK(z == SMK_PEDAL_ALL && e == SMK_PEDAL_ALL, "pânico: CC64 = 0 e EXP = 127 nos canais"); }
+      now_ms += 100; clear(); XSUS(6, 0); XSUS(6, 127); CHECK(usb_msgs == 8 && usb[2] == 127, "pânico: sustain volta a funcionar");
+      /* troca de preset com tudo pisado: solta nos canais do preset antigo */
+      PEDAL(50); clear(); cmd(SMK_CMD_SELECT, &s0n, 1);
+      { unsigned z = 0, e = 0; for (size_t i = 0; i + 2 < usb_n && usb[i] != 0xF0; i += 3) { if (usb[i + 1] == 64 && !usb[i + 2]) z |= 1u << (usb[i] & 15); if (usb[i + 1] == 11 && usb[i + 2] == 127) e |= 1u << (usb[i] & 15); }
+        CHECK(z == SMK_PEDAL_ALL && !e, "troca de preset: solta o sustain sem mandar EXP 127"); }
+      clear(); cmd(SMK_CMD_SELECT, &s1, 1);
+      { unsigned e = 0; for (size_t i = 0; i + 2 < usb_n && usb[i] != 0xF0; i += 3) if (usb[i + 1] == 11) e |= 1u << (usb[i] & 15);
+        CHECK(!e, "troca de preset: EXP não manda nada"); }
+      clear(); PEDAL(60); CHECK(usb_msgs == 8 && usb[1] == 11 && usb[2] == 64, "troca de preset: EXP continua funcionando");
+      /* antieco: o mesmo CC64 que saiu há até 20 ms é ignorado; depois vale */
+      now_ms += 100; PRESS(13); now_ms += 20; XSUS(6, 127); clear(); PRESS(13); CHECK(usb_msgs == 1 && usb[2] == 0, "antieco: eco em 20 ms ignorado");
+      now_ms += 100; PRESS(13); now_ms += 21; clear(); XSUS(6, 127); CHECK(usb_msgs == 7, "sustain do XPS depois de 21 ms vale (parte 7 já estava ligada)");
+      clear(); PRESS(13); CHECK(usb_n == 0, "PARAM solto com o XPS segurando: continua");
+      now_ms += 100; XSUS(6, 0);
+      fm1_flash_erase(CTL_FIRST_SECTOR * 4096); write_preset(1, p, 1); }
+
+    /* Configurações do aparelho: valem para todos os presets; learn fica só no preset aberto */
+    { static uint8_t a[SMK_PRESET_SIZE], s0[SMK_PRESET_SIZE], s2[SMK_PRESET_SIZE]; struct ctl_view b;
+      const uint8_t s_0 = 0, s_2 = 2; uint8_t *sec = flash + CTL_FIRST_SECTOR * 4096;
+      const unsigned pad9 = SMK_SLOTS_OFFSET + (SMK_IDX_PAD + 8) * SMK_SLOT_SIZE;
+      memcpy(a, smk_default_preset, sizeof a); a[SMK_P_FLAGS] &= (uint8_t)~SMK_PFLAG_BOOT;
+      a[SMK_P_KEY_CH] = 2; a[SMK_P_TRANSPOSE] = 5; smk_preset_seal(a); write_preset(2, a, 1);
+      a[SMK_P_FLAGS] |= SMK_PFLAG_BOOT; a[SMK_P_KEY_CH] = 6; a[SMK_P_TRANSPOSE] = 0; smk_preset_seal(a); write_preset(0, a, 1);
+      for (unsigned i = 1; i < SMK_PRESET_SLOTS; ++i) if (i != 2) fm1_flash_erase((CTL_FIRST_SECTOR + i) * 4096);
+      /* vindo da 0.9.6: sem registro. O boot cria a partir do preset que abre, sem apagar nada */
+      fm1_flash_erase(CTL_FIRST_SECTOR * 4096); memcpy(sec, a, sizeof a);
+      ctl_init(); ctl_poll();
+      CHECK(!memcmp(sec, a, sizeof a) && gcfg()[0] == 6 && !memcmp(gcfg() - 4, "GLOB", 4), "globais: 1º boot copia do preset que abre");
+      cmd(SMK_CMD_SELECT, &s_2, 1); ctl_view_get(&b);
+      CHECK(b.slot == 2 && b.gval[CTL_G_KEYCH] == 6 && b.gval[CTL_G_TRANSP] == 0, "globais: preset 3 não traz os dele");
+      memcpy(s0, sec, sizeof s0); memcpy(s2, sec + 2 * 4096, sizeof s2);
+      PRESS(10); KNOB(-2); PRESS(3); PRESS(3); PRESS(3); PRESS(3); KNOB(3); PRESS(10); ctl_poll(); ctl_view_get(&b);
+      CHECK(!strcmp(b.action, "CONFIG SALVA") && !memcmp(s0, sec, sizeof s0) && !memcmp(s2, sec + 2 * 4096, sizeof s2), "globais: salvar não mexe em nenhum preset");
+      cmd(SMK_CMD_SELECT, &s_0, 1); ctl_view_get(&b);
+      CHECK(b.gval[CTL_G_KEYCH] == 4 && b.gval[CTL_G_TRANSP] == 3, "globais: valem no outro preset");
+      ctl_init(); ctl_poll(); ctl_view_get(&b);
+      CHECK(b.gval[CTL_G_KEYCH] == 4 && b.gval[CTL_G_TRANSP] == 3 && b.slot == 0, "globais: valem depois de religar");
+      /* troca de preset com o menu aberto não perde a mudança */
+      PRESS(10); KNOB(1); cmd(SMK_CMD_SELECT, &s_2, 1); PRESS(10); ctl_poll(); ctl_view_get(&b);
+      CHECK(gcfg()[0] == 5 && b.gval[CTL_G_KEYCH] == 5, "globais: trocar de preset com o menu aberto mantém");
+      /* learn sem resposta do XPS: usa o último Program Change. Grava no preset 3, não no 1 */
+      { const uint8_t m1[3] = { 0xB0, 0, 71 }, m2[3] = { 0xB0, 32, 73 }, m3[2] = { 0xC0, 15 };
+        ctl_midi_in(FM1_MIDI_USB, m1, 3); ctl_midi_in(FM1_MIDI_USB, m2, 3); ctl_midi_in(FM1_MIDI_USB, m3, 2); }
+      PRESS(17); ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0); now_ms += 900; ctl_poll(); ctl_view_get(&b);
+      CHECK(!strcmp(b.action, "TONE SALVO PAD 9") && sec[2 * 4096 + pad9 + SMK_S_BANK_LSB] == 73 && sec[2 * 4096 + pad9 + SMK_S_PARAM] == 15 &&
+            !memcmp(s0, sec, sizeof s0), "learn: salvo só no preset aberto");
+      cmd(SMK_CMD_SELECT, &s_0, 1); cmd(SMK_CMD_SELECT, &s_2, 1);
+      clear(); ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0);
+      CHECK(usb_n == 8 && usb[5] == 73 && usb[7] == 15, "learn: continua depois de trocar de preset");
+      PRESS(10); KNOB(-1); PRESS(10); ctl_poll(); ctl_init(); ctl_poll(); cmd(SMK_CMD_SELECT, &s_2, 1);
+      clear(); ctl_control_event(SMK37_PAD, 8, 100); ctl_control_event(SMK37_PAD, 8, 0);
+      CHECK(usb_n == 8 && usb[0] == 0xB4 && usb[5] == 73 && usb[7] == 15, "learn: continua depois do GLOBAL e de religar");
+      /* comando GLOBALS: ler, só aplicar, gravar, CRC ruim */
+      { uint8_t g[SMK_GLOBALS_SIZE], c; const uint8_t *pl; size_t n;
+        clear(); cmd(SMK_CMD_GLOBALS, 0, 0);
+        CHECK(!smk_frame_parse(usb, usb_n, &c, &pl, &n) && c == SMK_CMD_GLOBALS && smk_globals_parse(pl, n, g) == SMK_ERR_OK && g[0] == 4 && g[4] == 3, "GLOBALS: lê");
+        a[SMK_P_KEY_CH] = 1; clear(); set_globals(a, 0); ctl_view_get(&b);
+        CHECK(last_ack(SMK_CMD_GLOBALS) == SMK_ERR_OK && b.gval[CTL_G_KEYCH] == 1 && gcfg()[0] == 4, "GLOBALS: só aplica");
+        clear(); set_globals(a, 1);
+        CHECK(last_ack(SMK_CMD_GLOBALS) == SMK_ERR_OK && gcfg()[0] == 1 && !memcmp(s0, sec, sizeof s0), "GLOBALS: grava");
+        uint8_t bad[6] = { 1, 2, 3, 4, 5, 6 }; clear(); cmd(SMK_CMD_GLOBALS, bad, 6);
+        CHECK(last_ack(SMK_CMD_GLOBALS) == SMK_ERR_BAD_LEN && gcfg()[0] == 1, "GLOBALS: recusa dados ruins"); }
+      fm1_flash_erase(CTL_FIRST_SECTOR * 4096); fm1_flash_erase((CTL_FIRST_SECTOR + 2) * 4096); }
 
     /* Boot com preset marcado BOOT no slot 3 */
     flash[(CTL_FIRST_SECTOR + 3) * 4096 + SMK_P_FLAGS] = 0xFF;   /* não dá para setar bit sem apagar: regrava */

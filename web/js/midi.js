@@ -1,5 +1,5 @@
 // Web MIDI: portas do SMK e do XPS, ponte entre os dois e cliente do protocolo SMK.
-import { C, frame, parseReply, writePresetFrames, crc16 } from '../contract/smk_contract.js';
+import { C, frame, parseReply, writePresetFrames, crc16, globalsFrame } from '../contract/smk_contract.js';
 
 const SMK_HINTS = ['usb-midi', 'smk'];
 const XPS_HINTS = ['xps', 'juno'];   // o XPS-10X aparece na USB como "JUNO-D"
@@ -96,7 +96,8 @@ export class Rig extends Emitter {
       if (r.type === 'event') { this.emit('event', r.index, r.value); return; }
       const w = this.waiter;
       const want = w && (r.type === 'ack' ? r.cmd === w.cmd : (r.type === 'identify' && w.cmd === C.CMD.IDENTIFY) ||
-                                                              (r.type === 'chunk' && w.cmd === C.CMD.READ));
+                                                              (r.type === 'chunk' && w.cmd === C.CMD.READ) ||
+                                                              (r.type === 'globals' && w.cmd === C.CMD.GLOBALS));
       if (want) { clearTimeout(w.timer); this.waiter = null; w.resolve(r); }
       return;
     }
@@ -146,6 +147,14 @@ export class Rig extends Emitter {
 
   learn(on) { return this.ack(frame(C.CMD.LEARN, [on ? 1 : 0]), C.CMD.LEARN); }
   select(slot) { return this.ack(frame(C.CMD.SELECT, [slot]), C.CMD.SELECT); }
+
+  /** Configurações do aparelho, que valem para todos os presets (firmware 0.10.0 em diante). */
+  async readGlobals() {
+    const r = await this.request(frame(C.CMD.GLOBALS), C.CMD.GLOBALS);
+    if (r.type !== 'globals') throw Error(ERR_TEXT[r.err] ?? 'resposta inesperada');
+    return r.globals;
+  }
+  writeGlobals(g, { live = false } = {}) { return this.ack(globalsFrame(g, !live), C.CMD.GLOBALS, 5000); }
 
   /** Bytes do preset no slot (0x7F = o que está ativo na RAM), ou null se estiver vazio. */
   async read(slot, progress) {

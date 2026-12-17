@@ -111,6 +111,24 @@ SMK_SIZE int smk_slot_render(const uint8_t *s, uint8_t v, uint8_t key_ch, uint8_
     return -1;
 }
 
+SMK_SIZE unsigned smk_slot_mask(const uint8_t *s, uint8_t key_ch)
+{
+    if (s[SMK_S_NSTEPS] == SMK_MASK_NSTEPS) {
+        unsigned m = s[SMK_S_STEPS] | (unsigned)s[SMK_S_STEPS + 1] << 8;
+        if (m) return m;
+    }
+    return 1u << ((s[SMK_S_CH] == SMK_CH_KEY ? key_ch : s[SMK_S_CH]) & 0x0F);
+}
+
+SMK_SIZE unsigned smk_pedal_exp(const uint8_t *s, unsigned raw)
+{
+    unsigned lo = s[SMK_S_MIN], hi = s[SMK_S_MAX], v = raw > 127 ? 127 : raw;
+    if (s[SMK_S_FLAGS] & SMK_FLAG_INVERT) v = 127 - v;
+    if (lo >= hi) { lo = 0; hi = 127; }
+    v = v < lo ? 0 : (v > hi ? hi : v) - lo;
+    return (v * 127u + (hi - lo) / 2u) / (hi - lo);
+}
+
 SMK_SIZE int smk_preset_check(const uint8_t *p, size_t n)
 {
     if (n < SMK_PRESET_SIZE) return SMK_ERR_BAD_LEN;
@@ -152,6 +170,38 @@ int smk_frame_chunk(uint8_t cmd, uint8_t slot, uint8_t chunk, const uint8_t *pre
     out[o++] = (c >> 14) & 0x03; out[o++] = (c >> 7) & 0x7F; out[o++] = c & 0x7F;
     out[o++] = 0xF7;
     return (int)o;
+}
+
+#define PEDAL_OFFSET (SMK_SLOTS_OFFSET + SMK_IDX_PEDAL * SMK_SLOT_SIZE)
+SMK_SIZE void smk_globals_get(const uint8_t *p, uint8_t *g)
+{
+    memcpy(g, p + SMK_GLOBALS_HDR, SMK_GLOBALS_HDR_LEN);
+    memcpy(g + SMK_GLOBALS_HDR_LEN, p + PEDAL_OFFSET, SMK_SLOT_SIZE);
+}
+
+SMK_SIZE void smk_globals_put(uint8_t *p, const uint8_t *g)
+{
+    memcpy(p + SMK_GLOBALS_HDR, g, SMK_GLOBALS_HDR_LEN);
+    memcpy(p + PEDAL_OFFSET, g + SMK_GLOBALS_HDR_LEN, SMK_SLOT_SIZE);
+}
+
+SMK_SIZE int smk_frame_globals(uint8_t store, const uint8_t *g, uint8_t *out, size_t cap)
+{
+    uint8_t pl[SMK_MAX_TX];
+    pl[0] = store;
+    int k = smk_pack7(g, SMK_GLOBALS_SIZE, pl + 1, sizeof pl - 4);
+    if (k < 0) return -1;
+    uint16_t c = smk_crc16(g, SMK_GLOBALS_SIZE, 0xFFFF);
+    uint8_t *e = pl + 1 + k;
+    e[0] = (c >> 14) & 0x03; e[1] = (c >> 7) & 0x7F; e[2] = c & 0x7F;
+    return smk_frame(SMK_CMD_GLOBALS, pl, (size_t)k + 4, out, cap);
+}
+
+SMK_SIZE int smk_globals_parse(const uint8_t *pl, size_t n, uint8_t *g)
+{
+    if (n < 5 || smk_unpack7(pl + 1, n - 4, g, SMK_GLOBALS_SIZE) != SMK_GLOBALS_SIZE) return SMK_ERR_BAD_LEN;
+    unsigned c = (unsigned)pl[n - 3] << 14 | (unsigned)pl[n - 2] << 7 | pl[n - 1];
+    return smk_crc16(g, SMK_GLOBALS_SIZE, 0xFFFF) == c ? SMK_ERR_OK : SMK_ERR_BAD_CRC;
 }
 
 SMK_SIZE int smk_frame_ack(uint8_t cmd, uint8_t err, uint8_t *out, size_t cap)

@@ -24,6 +24,13 @@
 #define SMK_CH_LEGACY                6
 #define SMK_NO_BANK                  0x80
 #define SMK_BUTTON_NONE              0xFF
+#define SMK_MASK_NSTEPS              2
+#define SMK_PEDAL_ALL                0x027F
+#define SMK_PEDAL_EXP_CC             11
+#define SMK_PEDAL_CAL_MIN            20
+#define SMK_GLOBALS_HDR              22
+#define SMK_GLOBALS_HDR_LEN          9
+#define SMK_GLOBALS_SIZE             65
 #define SMK_EVENT_BUTTON_BASE        0x48
 #define SMK_EVENT_KEY                0x60
 
@@ -35,6 +42,7 @@ enum {
     SMK_CMD_SELECT = 0x13,
     SMK_CMD_LIVE = 0x14,
     SMK_CMD_LEARN = 0x15,
+    SMK_CMD_GLOBALS = 0x16,
     SMK_CMD_EVENT = 0x20,
     SMK_CMD_ACK = 0x7F,
 };
@@ -72,6 +80,7 @@ enum {
 enum {
     SMK_FLAG_INVERT = 0x01,
     SMK_FLAG_PICKUP = 0x02,
+    SMK_FLAG_SUS_XPS = 0x04,
 };
 
 enum {

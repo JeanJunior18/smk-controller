@@ -26,6 +26,7 @@ CMD = {
     "SELECT":   0x13,  # host->dev: slot  (preset ativo)
     "LIVE":     0x14,  # host->dev: slot  (aplica o staging sem gravar — preview)
     "LEARN":    0x15,  # host->dev: 0/1   (liga/desliga o envio de EVENT)
+    "GLOBALS":  0x16,  # host->dev: vazio = ler | gravar(0/1) dados crc (0 = só aplica) | dev->host: 0 dados crc
     "EVENT":    0x20,  # dev->host: index value. index < N_SLOTS = slot; EVENT_BUTTON_BASE+id = botão físico
     "ACK":      0x7F,  # dev->host: cmd_ecoado erro
 }
@@ -56,7 +57,7 @@ MODE = {
     "TRIGGER": 4,    # pad: envia uma vez ao apertar (valor = max)
 }
 
-FLAG = {"INVERT": 0x01, "PICKUP": 0x02}
+FLAG = {"INVERT": 0x01, "PICKUP": 0x02, "SUS_XPS": 0x04}   # SUS_XPS: só no PEDAL, soma o sustain (CC64) que vem do XPS
 # Flags do preset. CH_FOLLOW: pads, knobs (banco 1) e botões já foram ligados ao canal das teclas. Sem ela (presets até a 0.9.2),
 # firmware e site trocam por CH_KEY, ao carregar, os que estão no canal das teclas ou no antigo padrão (CH_LEGACY).
 PRESET_FLAG = {"BOOT": 0x01, "CH_FOLLOW": 0x04}   # 0x02: usada só na 0.9.3 de teste, sem os botões
@@ -66,6 +67,18 @@ EVENT_BUTTON_BASE = 0x48   # EVENT de botão físico: 0x48 + id (0..17) = 72..89
 EVENT_KEY = 0x60           # EVENT de tecla: index 0x60, value = id da tecla (0..36)
 CH_KEY = 0x10        # canal "segue o canal das teclas"
 NO_BANK = 0x80       # bank_msb/lsb ausente
+
+# ---------- Pedal (slot PEDAL) ----------
+# Função de transporte, com kind = CC:
+#   SUS: mode MOMENTARY (ou ABS) e param 64 -> CC64 0/127, com histerese.
+#   EXP: mode ABS e param fora de PEDAL_EXP_BAD -> contínuo; min/max = calibração da entrada (depois do INVERT), saída 0..127.
+# Canais: nsteps = MASK_NSTEPS e steps[0..1] = máscara (LE, bit n = canal n+1); senão, ch. Máscara 0 = ch.
+# Qualquer outra combinação de kind/mode/param é um botão comum, como nos outros slots.
+MASK_NSTEPS = 2
+PEDAL_ALL = 0x027F           # canais 1-7 e 10
+PEDAL_EXP_CC = 11
+PEDAL_EXP_BAD = [0, 32, 64]  # Bank Select e sustain não servem para o EXP
+PEDAL_CAL_MIN = 20           # menor curso aceito na calibração
 
 VEL_CURVE = {"LINEAR": 0, "SOFT": 1, "HARD": 2, "FIXED": 3}
 
@@ -138,6 +151,13 @@ N_SLOTS = sum(n for _, n in CONTROLS)
 CRC_OFFSET = SLOTS_OFFSET + N_SLOTS * SLOT_SIZE
 PRESET_SIZE = CRC_OFFSET + 2          # CRC16-CCITT LE do preset [0, CRC_OFFSET)
 N_CHUNKS = -(-PRESET_SIZE // CHUNK_SIZE)
+
+# ---------- Configurações do aparelho (menu GLOBAL) ----------
+# Valem para todos os presets: o cabeçalho de key_ch a arp_gate e o slot PEDAL. Ficam num registro próprio na flash e
+# são aplicadas por cima do preset aberto; o que o preset traz nesses bytes só serve para criar o registro na 1ª vez.
+GLOBALS_HDR = 22
+GLOBALS_HDR_LEN = 9
+GLOBALS_SIZE = GLOBALS_HDR_LEN + SLOT_SIZE
 
 
 def control_index(name, i=0):

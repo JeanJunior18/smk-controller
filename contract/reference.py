@@ -78,6 +78,23 @@ def render_template(tmpl, value, ch):
     return out
 
 
+# ---------- Canais do pedal ----------
+def slot_mask(slot, key_ch):
+    """Máscara de canais (bit n = canal n+1)."""
+    if slot["nsteps"] == MASK_NSTEPS:
+        m = slot["steps"][0] | slot["steps"][1] << 8
+        if m: return m
+    return 1 << (key_ch & 0x0F if slot["ch"] == CH_KEY else slot["ch"] & 0x0F)
+
+
+def pedal_exp(slot, raw):
+    """Posição crua 0..127 -> valor do EXP: polaridade, depois calibração com clamp."""
+    v = 127 - raw if slot["flags"] & FLAG["INVERT"] else raw
+    lo, hi = (slot["min"], slot["max"]) if slot["min"] < slot["max"] else (0, 127)
+    v = max(lo, min(hi, v)) - lo
+    return (v * 127 + (hi - lo) // 2) // (hi - lo)
+
+
 # ---------- Mensagem de um slot ----------
 def render_slot(slot, value, key_ch):
     """value já é o valor final 0..127 (o mapper resolve modo/invert/steps)."""
@@ -158,6 +175,23 @@ def decode_preset(b):
                 arp_mode=b[27], arp_div=b[28], arp_oct=b[29], arp_gate=b[30],
                 slots=[decode_slot(b[SLOTS_OFFSET + i * SLOT_SIZE:SLOTS_OFFSET + (i + 1) * SLOT_SIZE])
                        for i in range(N_SLOTS)])
+
+
+# ---------- Configurações do aparelho ----------
+def globals_of(preset_bytes):
+    o = SLOTS_OFFSET + control_index("PEDAL") * SLOT_SIZE
+    return list(preset_bytes[GLOBALS_HDR:GLOBALS_HDR + GLOBALS_HDR_LEN]) + list(preset_bytes[o:o + SLOT_SIZE])
+
+
+def globals_frame(store, raw):
+    return frame(CMD["GLOBALS"], [store, *pack7(raw), *crc_to7(crc16(raw))])
+
+
+def parse_globals(payload):
+    raw = unpack7(payload[1:-3])
+    if len(raw) != GLOBALS_SIZE or crc_to7(crc16(raw)) != list(payload[-3:]):
+        raise ValueError("BAD_CRC")
+    return raw
 
 
 # ---------- Frames SysEx ----------

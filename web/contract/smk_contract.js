@@ -76,6 +76,35 @@ export function renderSlot(s, value, keyCh) {
   throw Error('kind inválido');
 }
 
+// ---------- Pedal (mesmas regras de smk_proto.c) ----------
+/** Canais do slot: bit n = canal n+1. */
+export function slotMask(s, keyCh) {
+  const m = s.nsteps === C.MASK_NSTEPS ? s.steps[0] | s.steps[1] << 8 : 0;
+  return m || 1 << ((s.ch === C.CH_KEY ? keyCh : s.ch) & 0x0F);
+}
+/** Valor do EXP para a posição crua 0..127. */
+export function pedalExp(s, raw) {
+  const [lo, hi] = s.min < s.max ? [s.min, s.max] : [0, 127];
+  const v = Math.max(lo, Math.min(hi, s.flags & C.FLAG.INVERT ? 127 - raw : raw)) - lo;
+  return Math.floor((v * 127 + ((hi - lo) >> 1)) / (hi - lo));
+}
+
+/** Função do pedal: 'sus', 'exp' ou 'other' (desligado ou outra função). Igual a ctl_map_pedal_mode(). */
+export function pedalMode(s) {
+  if (s.kind !== K.CC || (s.mode !== C.MODE.ABS && s.mode !== C.MODE.MOMENTARY)) return 'other';
+  if (s.param === 64) return 'sus';
+  return s.mode === C.MODE.ABS && !C.PEDAL_EXP_BAD.includes(s.param) ? 'exp' : 'other';
+}
+/** Grava os canais no slot: null = o das teclas; um canal só vai em ch, vários na máscara. */
+export function setPedalMask(s, mask) {
+  const one = mask && !(mask & (mask - 1));
+  s.ch = one ? Math.log2(mask) : C.CH_KEY;
+  s.nsteps = mask && !one ? C.MASK_NSTEPS : 0;
+  s.steps = [...(mask && !one ? [mask & 0xFF, mask >> 8] : [0, 0]), ...Array(C.STEPS_MAX - 2).fill(0)];
+}
+/** Segue o canal das teclas? */
+export const pedalFollows = s => slotMask(s, 0) !== slotMask(s, 1);
+
 // ---------- Preset <-> objeto ----------
 export function emptySlot() {
   return { kind: 0, mode: 0, ch: C.CH_KEY, param: 0, min: 0, max: 127, flags: 0,
@@ -184,6 +213,25 @@ export function parseChunk(pl) {
   return { slot, chunk, n, raw };
 }
 
+// ---------- Configurações do aparelho (valem para todos os presets) ----------
+const GLOBAL_KEYS = ['key_ch', 'vel_curve', 'vel_fixed', 'octave', 'transpose', 'arp_mode', 'arp_div', 'arp_oct', 'arp_gate'];
+/** Tira as configurações de um preset decodificado. */
+export const globalsOf = p => ({ ...Object.fromEntries(GLOBAL_KEYS.map(k => [k, p[k] ?? 0])), pedal: structuredClone(p.slots[controlIndex('PEDAL')]) });
+export const encodeGlobals = g => [...GLOBAL_KEYS.map(k => g[k] & 0xFF), ...encodeSlot(g.pedal)];
+export function decodeGlobals(raw) {
+  const g = Object.fromEntries(GLOBAL_KEYS.map((k, i) => [k, k === 'octave' || k === 'transpose' ? s8(raw[i]) : raw[i]]));
+  return { ...g, pedal: decodeSlot(Uint8Array.from(raw.slice(C.GLOBALS_HDR_LEN))) };
+}
+export function globalsFrame(g, store) {
+  const raw = encodeGlobals(g);
+  return frame(C.CMD.GLOBALS, [store ? 1 : 0, ...pack7(raw), ...crcTo7(crc16(raw))]);
+}
+function parseGlobals(pl) {
+  const raw = unpack7(pl.slice(1, -3));
+  if (raw.length !== C.GLOBALS_SIZE || crc16(raw) !== ((pl.at(-3) << 14) | (pl.at(-2) << 7) | pl.at(-1))) throw Error('BAD_CRC');
+  return decodeGlobals(raw);
+}
+
 /** Respostas do dispositivo em formato legível. */
 export function parseReply(f) {
   const p = parseFrame(f);
@@ -192,6 +240,7 @@ export function parseReply(f) {
   if (cmd === C.CMD.ACK) return { type: 'ack', cmd: d[0], err: d[1] };
   if (cmd === C.CMD.IDENTIFY) return { type: 'identify', fw: d.slice(0, 3).join('.'), schema: d[3], slots: d[4], active: d[5], model: d[6] };
   if (cmd === C.CMD.EVENT) return { type: 'event', index: d[0], value: d[1] };
+  if (cmd === C.CMD.GLOBALS) return { type: 'globals', globals: parseGlobals(d) };
   if (cmd === C.CMD.READ) return { type: 'chunk', ...parseChunk(d) };
   return { type: 'unknown', cmd, payload: d };
 }

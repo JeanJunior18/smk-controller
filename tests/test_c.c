@@ -36,6 +36,22 @@ int main(void)
         CHECK(n == (int)V_SLOT[i].nout && !memcmp(buf, V_SLOT[i].out, (size_t)n), "slot vetor %zu (idx %d v %d)", i, V_SLOT[i].index, V_SLOT[i].v);
     }
 
+    for (size_t i = 0; i < sizeof V_PEDAL / sizeof *V_PEDAL; ++i) {
+        CHECK(smk_slot_mask(V_PEDAL[i].slot, 6) == V_PEDAL[i].mask, "pedal canais %zu", i);
+        for (unsigned r = 0; r < 128; ++r) CHECK(smk_pedal_exp(V_PEDAL[i].slot, r) == V_PEDAL[i].exp[r], "pedal exp %zu cru %u", i, r);
+    }
+
+    /* Configurações do aparelho */
+    { uint8_t g[SMK_GLOBALS_SIZE], back[SMK_GLOBALS_SIZE], gcmd; const uint8_t *gp; size_t gn;
+      static uint8_t pr[SMK_PRESET_SIZE];
+      smk_globals_get(V_PRESET, g);
+      int k = smk_frame_globals(1, g, buf, sizeof buf);
+      CHECK(k == (int)sizeof V_GLOBALS && !memcmp(buf, V_GLOBALS, sizeof V_GLOBALS), "frame GLOBALS");
+      CHECK(!smk_frame_parse(buf, (size_t)k, &gcmd, &gp, &gn) && smk_globals_parse(gp, gn, back) == SMK_ERR_OK && !memcmp(g, back, sizeof g), "parse GLOBALS");
+      smk_globals_put(pr, back); smk_globals_get(pr, back); CHECK(!memcmp(g, back, sizeof g), "globals put/get");
+      buf[12] ^= 1; smk_frame_parse(buf, (size_t)k, &gcmd, &gp, &gn);
+      CHECK(smk_globals_parse(gp, gn, back) == SMK_ERR_BAD_CRC && smk_globals_parse(gp, gn - 3, back) == SMK_ERR_BAD_LEN, "GLOBALS corrompido"); }
+
     /* Frames: gerar idênticos e reconstruir o preset */
     static uint8_t rebuilt[SMK_PRESET_SIZE];
     for (unsigned c = 0; c < SMK_N_CHUNKS; ++c) {

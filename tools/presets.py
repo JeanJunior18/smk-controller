@@ -103,6 +103,14 @@ class Smk:
         if r != ('ack', ERR['OK']):
             sys.exit(f'Gravação do slot {slot} falhou: {ERR_NAME.get(r and r[1], "sem resposta")}')
 
+    def globals(self):
+        """Configurações do aparelho (bytes), ou None em firmware anterior à 0.10.0."""
+        r = self.request(R.frame(CMD['GLOBALS'], []), CMD['GLOBALS'])
+        return R.parse_globals(r) if r and r[0] != 'ack' else None
+
+    def write_globals(self, raw):
+        return self.request(R.globals_frame(1, list(raw)), CMD['GLOBALS'], timeout=5) == ('ack', ERR['OK'])
+
     def select(self, slot):
         return self.request(R.frame(CMD['SELECT'], [slot]), CMD['SELECT']) == ('ack', ERR['OK'])
 
@@ -152,9 +160,14 @@ def pad_text(s):
 
 def summary(b):
     nb = [sum(1 for i in range(16) if slot(b, IDX_PAD + bank * 16 + i)['kind'] != 0) for bank in (0, 1)]
-    return (f"{name_of(b):<16} {'BOOT' if b[OFF_FLAGS] & 1 else '    '}  CH{(b[22] & 15) + 1:<2} "
-            f"{CURVES[b[23]] if b[23] < 4 else '?':<6} OIT{b[25] - 256 if b[25] > 127 else b[25]:+d}  "
+    return (f"{name_of(b):<16} {'BOOT' if b[OFF_FLAGS] & 1 else '    '}  "
             f"pads {nb[0]}+{nb[1]}")
+
+
+def globals_text(g):
+    s8 = lambda v: v - 256 if v > 127 else v
+    return (f"canal das teclas {(g[0] & 15) + 1}, velocity {CURVES[g[1]] if g[1] < 4 else '?'} (fixa {g[2]}), "
+            f"oitava {s8(g[3]):+d}, transpose {s8(g[4]):+d}")
 
 
 def minimal():
@@ -171,6 +184,9 @@ def minimal():
 def cmd_ls(smk, a):
     print(f'SMK firmware {smk.version}, ativo: ' +
           (f'PRESET {smk.current + 1}' if smk.current < PRESET_SLOTS else 'padrão embutido'))
+    g = smk.globals()
+    if g:
+        print('Configurações (todos os presets): ' + globals_text(g))
     for s in range(PRESET_SLOTS):
         b = smk.read(s)
         mark = '>' if s == smk.current else ' '
@@ -180,7 +196,6 @@ def cmd_ls(smk, a):
 def cmd_show(smk, a):
     b = smk.read(a.slot) or sys.exit(f'Slot {a.slot} vazio.')
     print(f'PRESET {a.slot + 1} (slot {a.slot}): {summary(b)}')
-    print(f'  velocity fixa {b[24]}, transpose {b[26] - 256 if b[26] > 127 else b[26]:+d}')
     for bank in (0, 1):
         print(f'  Pads banco {bank + 1}:')
         for i in range(16):
@@ -201,6 +216,9 @@ def cmd_backup(smk, a):
         if b:
             data['slots'][str(s)] = {'name': name_of(b), 'hex': bytes(b).hex()}
             print(f'  slot {s}: {name_of(b)}')
+    g = smk.globals()
+    if g:
+        data['globals'] = bytes(g).hex()
     with open(a.file, 'w') as f:
         json.dump(data, f, indent=1)
     print(f'{len(data["slots"])} presets salvos em {a.file}')
@@ -217,6 +235,8 @@ def cmd_restore(smk, a):
             print(f'  slot {s}: arquivo inválido, pulei')
             continue
         smk.write(s, b)
+    if data.get('globals') and not a.only and smk.globals():
+        print('Configurações restauradas.' if smk.write_globals(bytes.fromhex(data['globals'])) else 'Falhou ao restaurar as configurações.')
 
 
 def cmd_copy(smk, a, move=False):

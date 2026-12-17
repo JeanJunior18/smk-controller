@@ -126,6 +126,53 @@ int main(void)
     EXPECT_NONE("pedal down repetido");
     ctl_map_pedal(&m, 0);
     EXPECT("pedal up", 0xB6, 64, 0);
+    {   /* Pedal SUS/EXP */
+        uint8_t *s = preset + SMK_SLOTS_OFFSET + SMK_IDX_PEDAL * SMK_SLOT_SIZE, keep[SMK_SLOT_SIZE];
+        memcpy(keep, s, sizeof keep);
+        ctl_map_pedal(&m, 69); EXPECT_NONE("histerese: 69 não liga");
+        ctl_map_pedal(&m, 70); EXPECT("histerese: 70 liga", 0xB6, 64, 127);
+        ctl_map_pedal(&m, 58); EXPECT_NONE("histerese: 58 segura");
+        ctl_map_pedal(&m, 57); EXPECT("histerese: 57 solta", 0xB6, 64, 0);
+        /* OU com o botão PARAM (trava): a ordem de soltar não importa */
+        ctl_map_button(&m, 5, 1); EXPECT("trava liga", 0xB6, 64, 127);
+        ctl_map_pedal(&m, 127); EXPECT_NONE("pedal com a trava ligada");
+        ctl_map_pedal(&m, 0); EXPECT_NONE("soltar o pedal não desliga a trava");
+        ctl_map_pedal(&m, 127); ctl_map_button(&m, 5, 1); EXPECT_NONE("desligar a trava não solta o pedal");
+        ctl_map_pedal(&m, 0); EXPECT("último solta", 0xB6, 64, 0);
+        /* OU com o XPS, nas duas ordens */
+        ctl_map_sus_xps(&m, 1); EXPECT_NONE("xps desligado");
+        s[SMK_S_FLAGS] |= SMK_FLAG_SUS_XPS;
+        ctl_map_sus_xps(&m, 1); EXPECT("xps liga", 0xB6, 64, 127);
+        ctl_map_pedal(&m, 127); ctl_map_sus_xps(&m, 0); EXPECT_NONE("xps solta, pedal segura");
+        ctl_map_sus_xps(&m, 1); ctl_map_pedal(&m, 0); EXPECT_NONE("pedal solta, xps segura");
+        ctl_map_sus_xps(&m, 0); EXPECT("os dois soltos", 0xB6, 64, 0);
+        /* Release com a config antiga: pisado em 5+6+7 */
+        s[SMK_S_NSTEPS] = SMK_MASK_NSTEPS; s[SMK_S_STEPS] = 0x70; s[SMK_S_STEPS + 1] = 0;
+        ctl_map_pedal(&m, 127); EXPECT("combinação 5+6+7", 0xB4, 64, 127, 0xB5, 64, 127, 0xB6, 64, 127);
+        ctl_map_pedal_release(&m); EXPECT("release", 0xB4, 64, 0, 0xB5, 64, 0, 0xB6, 64, 0);
+        ctl_map_pedal(&m, 120); EXPECT_NONE("depois do release, só vale pisar de novo");
+        ctl_map_pedal(&m, 0); EXPECT_NONE("soltar depois do release");
+        /* Polaridade: chave invertida em repouso alto */
+        s[SMK_S_NSTEPS] = 0; s[SMK_S_FLAGS] = SMK_FLAG_INVERT;
+        ctl_map_pedal(&m, 127); EXPECT_NONE("invertido: alto = solto");
+        ctl_map_pedal(&m, 0); EXPECT("invertido: baixo = pisado", 0xB6, 64, 127);
+        ctl_map_pedal(&m, 127); EXPECT("invertido: solta", 0xB6, 64, 0);
+        s[SMK_S_FLAGS] = 0; s[SMK_S_MIN] = 127; s[SMK_S_MAX] = 0;
+        ctl_map_pedal(&m, 0); EXPECT("invertido do jeito antigo (valores trocados)", 0xB6, 64, 127);
+        ctl_map_pedal(&m, 127); EXPECT("invertido do jeito antigo: solta", 0xB6, 64, 0);
+        ctl_map_pedal_release(&m); ctl_map_pedal(&m, 0); ctl_map_pedal_release(&m); clear();
+        /* EXP sem pedal no jack: só o repouso, nada sai, nem ao recarregar */
+        memcpy(s, keep, sizeof keep); s[SMK_S_MODE] = SMK_MODE_ABS; s[SMK_S_PARAM] = 11; s[SMK_S_MIN] = 10; s[SMK_S_MAX] = 110; s[SMK_S_CH] = 4;
+        struct ctl_map e; ctl_map_init(&e, preset, out, 0); clear();
+        ctl_map_pedal(&e, 0); ctl_map_pedal(&e, 2); ctl_map_pedal_apply(&e); EXPECT_NONE("exp: sem pedal não zera o volume");
+        ctl_map_pedal(&e, 60); EXPECT("exp: meio", 0xB4, 11, 64);
+        ctl_map_pedal(&e, 60); EXPECT_NONE("exp: repetido");
+        ctl_map_pedal(&e, 5); EXPECT("exp: clamp embaixo", 0xB4, 11, 0);
+        ctl_map_pedal(&e, 127); EXPECT("exp: clamp em cima", 0xB4, 11, 127);
+        ctl_map_pedal(&e, 60); clear(); ctl_map_pedal_release(&e); EXPECT("exp: release", 0xB4, 64, 0, 0xB4, 11, 127);
+        ctl_map_pedal_apply(&e); EXPECT("exp: reenvia a posição", 0xB4, 11, 64);
+        memcpy(s, keep, sizeof keep); clear();
+    }
 
     /* Pânico solta notas presas */
     ctl_map_key(&m, 5, 80); clear();

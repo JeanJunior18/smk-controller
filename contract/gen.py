@@ -32,6 +32,8 @@ def gen_c():
                  ("CRC_OFFSET", CRC_OFFSET), ("PRESET_SIZE", PRESET_SIZE), ("N_CHUNKS", N_CHUNKS),
                  ("STEPS_MAX", STEPS_MAX), ("TMPL_MAX", TMPL_MAX), ("NAME_MAX", NAME_MAX),
                  ("CH_KEY", "0x%02X" % CH_KEY), ("CH_LEGACY", CH_LEGACY), ("NO_BANK", "0x%02X" % NO_BANK), ("BUTTON_NONE", "0x%02X" % BUTTON_NONE),
+                 ("MASK_NSTEPS", MASK_NSTEPS), ("PEDAL_ALL", "0x%04X" % PEDAL_ALL), ("PEDAL_EXP_CC", PEDAL_EXP_CC), ("PEDAL_CAL_MIN", PEDAL_CAL_MIN),
+                 ("GLOBALS_HDR", GLOBALS_HDR), ("GLOBALS_HDR_LEN", GLOBALS_HDR_LEN), ("GLOBALS_SIZE", GLOBALS_SIZE),
                  ("EVENT_BUTTON_BASE", "0x%02X" % EVENT_BUTTON_BASE), ("EVENT_KEY", "0x%02X" % EVENT_KEY)]:
         d("SMK_" + n, v)
     L.append("")
@@ -89,6 +91,8 @@ def gen_js(preset_bytes):
                SLOTS_OFFSET=SLOTS_OFFSET, CRC_OFFSET=CRC_OFFSET, PRESET_SIZE=PRESET_SIZE,
                N_CHUNKS=N_CHUNKS, STEPS_MAX=STEPS_MAX, TMPL_MAX=TMPL_MAX, NAME_MAX=NAME_MAX,
                CH_KEY=CH_KEY, CH_LEGACY=CH_LEGACY, NO_BANK=NO_BANK, EVENT_BUTTON_BASE=EVENT_BUTTON_BASE, EVENT_KEY=EVENT_KEY, MAGIC=list(MAGIC),
+               MASK_NSTEPS=MASK_NSTEPS, PEDAL_ALL=PEDAL_ALL, PEDAL_EXP_CC=PEDAL_EXP_CC, PEDAL_EXP_BAD=PEDAL_EXP_BAD, PEDAL_CAL_MIN=PEDAL_CAL_MIN,
+               GLOBALS_HDR=GLOBALS_HDR, GLOBALS_HDR_LEN=GLOBALS_HDR_LEN, GLOBALS_SIZE=GLOBALS_SIZE,
                CMD=CMD, ERR=ERR, KIND=KIND, MODE=MODE, FLAG=FLAG, PRESET_FLAG=PRESET_FLAG, VEL_CURVE=VEL_CURVE,
                TOKEN=TOKEN, MODEL=MODEL, CONTROLS=CONTROLS, BUTTON_IDS=BUTTON_IDS, BUTTON_NAMES=BUTTON_NAMES,
                SLOT_FIELDS=SLOT_FIELDS, PRESET_FIELDS=PRESET_FIELDS,
@@ -124,7 +128,16 @@ def gen_vectors(preset, preset_bytes):
         assert len(f) <= MAX_TX
         cmd, pl = R.parse_frame(f)
         assert R.parse_chunk(pl)[3] == list(preset_bytes[pl[1] * CHUNK_SIZE:(pl[1] + 1) * CHUNK_SIZE])
-    vec = dict(crc_check=dict(data=list(b"123456789"), crc=R.crc16(b"123456789")),
+    pv = []      # pedal: canais e valor do EXP
+    for ch, ns, st in ((CH_KEY, 0, 0), (4, 0, 0), (CH_KEY, 2, PEDAL_ALL), (CH_KEY, 2, 0x8070), (9, 2, 0), (CH_KEY, 3, PEDAL_ALL)):
+        for flags, lo, hi in ((0, 0, 127), (FLAG["INVERT"] | FLAG["SUS_XPS"], 10, 100), (0, 30, 50), (0, 90, 20)):
+            s = R.empty_slot()
+            s.update(kind=KIND["CC"], param=PEDAL_EXP_CC, ch=ch, nsteps=ns, flags=flags, min=lo, max=hi,
+                     steps=[st & 255, st >> 8] + [0] * (STEPS_MAX - 2))
+            pv.append(dict(slot=list(R.encode_slot(s)), mask=R.slot_mask(s, 6), exp=[R.pedal_exp(s, r) for r in range(128)]))
+    gf = R.globals_frame(1, R.globals_of(preset_bytes))
+    assert len(gf) <= MAX_TX and R.parse_globals(R.parse_frame(gf)[1]) == R.globals_of(preset_bytes)
+    vec = dict(globals_frame=gf, pedal=pv, crc_check=dict(data=list(b"123456789"), crc=R.crc16(b"123456789")),
                pack=[dict(raw=p, packed=R.pack7(p)) for p in packs],
                templates=tv, slots=sv, preset=list(preset_bytes), frames=frames)
     w("tests/vectors.json", json.dumps(vec))
@@ -151,6 +164,12 @@ def gen_vectors(preset, preset_bytes):
     L += ["  {%d, %s, %d, sv_out%d, %d}," % (s.get("index", -1), ("sv_slot%d" % i) if "slot" in s else "0",
                                            s["value"], i, len(s["out"])) for i, s in enumerate(sv)]
     L.append("};")
+    for i, p in enumerate(pv):
+        arr("pd_slot%d" % i, p["slot"]); arr("pd_exp%d" % i, p["exp"])
+    L.append("static const struct { const uint8_t *slot; uint16_t mask; const uint8_t *exp; } V_PEDAL[] = {")
+    L += ["  {pd_slot%d, 0x%04X, pd_exp%d}," % (i, p["mask"], i) for i, p in enumerate(pv)]
+    L.append("};")
+    arr("V_GLOBALS", gf)
     arr("V_PRESET", preset_bytes)
     for i, f in enumerate(frames):
         arr("fr%d" % i, f)

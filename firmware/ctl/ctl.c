@@ -54,6 +54,12 @@ static struct wcal wcal;                        /* magic = WCAL_MAGIC quando vei
 #define DEVCFG_MAGIC 0x47464344u
 #define DEVCFG_OFFSET (WCAL_OFFSET - 8u)
 struct devcfg { uint32_t magic; uint8_t bt_boot, reserved; uint16_t crc; };
+/* Configurações do menu GLOBAL: valem para todos os presets. Ficam aplicadas por cima de active; o registro vai antes dos
+ * ajustes do aparelho, no mesmo setor. Sem registro (até a 0.9.6 eram do preset), vale o que o preset do boot trouxer. */
+#define GLOB_MAGIC 0x424F4C47u
+struct globrec { uint32_t magic; uint8_t data[SMK_GLOBALS_SIZE], reserved; uint16_t crc; };
+#define GLOB_OFFSET (DEVCFG_OFFSET - sizeof(struct globrec))
+static struct globrec glob;                     /* magic = GLOB_MAGIC depois de lido ou criado */
 static struct devcfg devcfg;                    /* magic = DEVCFG_MAGIC quando já foi gravado */
 static uint8_t cfg_dirty, cfg_save;
 
@@ -61,7 +67,19 @@ static uint8_t cfg_dirty, cfg_save;
 static uint8_t bt_on, bt_pending, bt_link, bt_lost;
 static uint32_t bt_checked;
 static uint16_t wraw[2], wmin[2], wmax[2], wrest[2];
-static uint8_t wseen, cal_state, cal_save;      /* cal_state: 0 nada, 1 solte as rodas, 2 mova até o fim */
+static uint8_t wseen, cal_state, cal_save;      /* cal_state: 0 nada, 1 solte as rodas, 2 mova até o fim, CTL_CAL_PEDAL */
+
+/* Calibração do pedal: menor e maior valor cru desde que começou. Um giro de knob manda vários passos seguidos:
+ * o que vier logo depois de começar ou terminar é ignorado. */
+enum { PCAL_GUARD_MS = 600, SUS_ECHO_MS = 20 };
+static uint8_t pcal_lo, pcal_hi, pcal_used;
+static uint32_t pcal_since;
+
+/* Sustain vindo do XPS: a task de roteamento anota, o ctl_poll aplica. Um CC64 igual ao que acabamos de mandar é eco. */
+static volatile uint8_t xsus_val, xsus_seq, sus_tx_val = 0xFF;
+static volatile uint32_t sus_tx_ms;
+static uint8_t xsus_done;
+static uint8_t panic_seen; static uint16_t panic_sus0;   /* neste evento: saiu All Notes Off; canais que já receberam CC64 = 0 */
 
 /* Último timbre anunciado pelo XPS (Bank Select + Program Change). Escrito na task de
  * roteamento, lido na de controle: bytes isolados, sem necessidade de trava. */
@@ -122,9 +140,15 @@ SMK_SIZE static void observe(const uint8_t *m, size_t n)
     if (n == 3 && (m[0] & 0xF0) == 0xB0) {
         unsigned cc = m[1], v = m[2], part = (m[0] & 0x0F) + 1u;
         if (cc == 0 || cc == 32) return;
-        if (cc == 64) { view.sustain = v >= 64; action(v >= 64 ? "SUSTAIN ON" : "SUSTAIN OFF", -1); return; }
+        if (cc == 64) {
+            char s[20] = "SUSTAIN OFF";
+            if (v >= 64) s[9] = 'N', s[10] = 0; else panic_sus0 |= (uint16_t)(1u << (part - 1u));
+            if (map.sus_src) strcat(s, map.sus_src == CTL_SUS_XPS ? " XPS" : " SMK");
+            action(s, -1);
+            return;
+        }
         if (cc == 65) { view.porta = v >= 64; action(v >= 64 ? "PORTAMENTO ON" : "PORTAMENTO OFF", -1); return; }
-        if (cc == 123) { if (arp.n) ctl_arp_enable(&arp, arp.on); action("PANICO", -1); return; }
+        if (cc == 123) { panic_seen = 1; if (arp.n) ctl_arp_enable(&arp, arp.on); action("PANICO", -1); return; }
         char t[20] = "CC ";
         put_num(t + 3, (int)cc);
         for (unsigned i = 0; i < sizeof cc_names / sizeof *cc_names; ++i)
@@ -179,6 +203,7 @@ SMK_SIZE static void out_midi(const uint8_t *m, size_t n, void *user)
 {
     (void)user;
     observe(m, n);
+    if (n == 3 && (m[0] & 0xF0) == 0xB0 && m[1] == 64) { sus_tx_val = m[2]; sus_tx_ms = fm1_millis(); }
     /* Fila cheia (-2): a mensagem se perde. Notas e CCs seguintes corrigem o estado. */
     (void)fm1_midi_send_port(FM1_MIDI_USB, m, n);
     /* Bluetooth: a mesma saída. Se a fila encher, uma nota pode ficar presa lá: o ctl_poll manda All Notes Off. */
@@ -220,9 +245,18 @@ SMK_SIZE static int flash_load(unsigned slot, uint8_t *dst)
     return smk_preset_check(dst, SMK_PRESET_SIZE);
 }
 
+/* Grava o registro das configurações. O lugar precisa estar apagado. */
+SMK_SIZE static int glob_write(void)
+{
+    struct globrec back;
+    return fm1_flash_write(slot_offset(0) + GLOB_OFFSET, &glob, sizeof glob) ||
+           fm1_flash_read(slot_offset(0) + GLOB_OFFSET, &back, sizeof back) || memcmp(&back, &glob, sizeof back) ? SMK_ERR_FLASH : SMK_ERR_OK;
+}
+
 /* Calibração e ajustes do aparelho, no fim do setor do slot 0 (já apagado). Só grava o que existe. */
 SMK_SIZE static int device_write(void)
 {
+    if (glob.magic == GLOB_MAGIC && glob_write()) return SMK_ERR_FLASH;
     if (wcal.magic == WCAL_MAGIC) {
         struct wcal back;
         if (fm1_flash_write(slot_offset(0) + WCAL_OFFSET, &wcal, sizeof wcal) ||
@@ -253,10 +287,33 @@ SMK_SIZE static int flash_store(unsigned slot, const uint8_t *src)
 static uint16_t wcal_crc(const struct wcal *c) { return smk_crc16((const uint8_t *)c, offsetof(struct wcal, crc), 0xFFFF); }
 
 static uint16_t devcfg_crc(const struct devcfg *c) { return smk_crc16((const uint8_t *)c, offsetof(struct devcfg, crc), 0xFFFF); }
-_Static_assert(SMK_PRESET_SIZE <= DEVCFG_OFFSET && sizeof(struct devcfg) == 8, "ajustes do aparelho cabem depois do preset");
+_Static_assert(SMK_PRESET_SIZE <= GLOB_OFFSET && sizeof(struct devcfg) == 8, "ajustes do aparelho cabem depois do preset");
+
+static uint16_t glob_crc(void) { return smk_crc16((const uint8_t *)&glob, offsetof(struct globrec, crc), 0xFFFF); }
+
+/* Copia as configurações de active para o registro (só na RAM). */
+SMK_SIZE static void glob_sync(void)
+{
+    glob.magic = GLOB_MAGIC;
+    glob.reserved = 0;
+    smk_globals_get(active, glob.data);
+    glob.crc = glob_crc();
+}
+
+/* Primeira vez: grava o registro sem apagar nada, se o espaço dele estiver livre num setor nosso ou vazio.
+ * Senão, fica para a próxima vez que o menu GLOBAL salvar. */
+SMK_SIZE static void glob_first(void)
+{
+    uint8_t b[sizeof(struct globrec)], m[4];
+    if (fm1_flash_read(slot_offset(0), m, sizeof m) || (memcmp(m, "SMKC", 4) && (m[0] & m[1] & m[2] & m[3]) != 0xFF)) return;
+    if (fm1_flash_read(slot_offset(0) + GLOB_OFFSET, b, sizeof b)) return;
+    for (unsigned i = 0; i < sizeof b; ++i) if (b[i] != 0xFF) return;
+    (void)glob_write();
+}
 
 SMK_SIZE static void device_load(void)
 {
+    if (fm1_flash_read(slot_offset(0) + GLOB_OFFSET, &glob, sizeof glob) || glob.magic != GLOB_MAGIC || glob.crc != glob_crc()) glob.magic = 0;
     struct wcal c;
     if (!fm1_flash_read(slot_offset(0) + WCAL_OFFSET, &c, sizeof c) && c.magic == WCAL_MAGIC && c.crc == wcal_crc(&c) &&
         c.lo < c.mid && c.mid < c.hi && c.rest != c.end)
@@ -272,9 +329,8 @@ SMK_SIZE static int device_store(void)
     uint8_t *p = scratch;
     if (fm1_flash_read(slot_offset(0), p, SMK_PRESET_SIZE)) return SMK_ERR_FLASH;
     int has_preset = smk_preset_check(p, SMK_PRESET_SIZE) == SMK_ERR_OK;
-    if (fm1_flash_erase(slot_offset(0))) return SMK_ERR_FLASH;
-    if (has_preset && fm1_flash_write(slot_offset(0), p, SMK_PRESET_SIZE)) return SMK_ERR_FLASH;
-    return device_write();
+    if (has_preset) return flash_store(0, p);                /* confere o preset e grava os ajustes junto */
+    return fm1_flash_erase(slot_offset(0)) ? SMK_ERR_FLASH : device_write();
 }
 
 static unsigned scale(unsigned num, unsigned den, unsigned top)
@@ -361,16 +417,19 @@ SMK_SIZE static void follow_keys(void)
 
 SMK_SIZE static void activate(const uint8_t *preset, unsigned slot)
 {
-    global_dirty = 0;
     view.tone_pad = 0; view.tone_part = 0;
+    ctl_map_panic(&map);                 /* antes da cópia: solta notas e sustain nos canais do preset antigo */
     if (preset != active) memcpy(active, preset, SMK_PRESET_SIZE);
-    follow_keys();
+    follow_keys();                       /* antes: a migração olha o canal que era deste preset */
+    if (glob.magic == GLOB_MAGIC) smk_globals_put(active, glob.data);
+    else glob_sync();
+    smk_preset_seal(active);
     current = (uint8_t)slot;
     ctl_map_load(&map, active);
     arp_load();
     put_str(view.preset, sizeof view.preset, (const char *)active + SMK_P_NAME, SMK_NAME_MAX);
     view.slot = (uint8_t)slot;
-    view.sustain = view.porta = 0;
+    view.porta = 0;
     touch();
 }
 
@@ -384,9 +443,8 @@ SMK_SIZE static unsigned install_default(void)
 }
 
 /* Boot: primeiro preset marcado BOOT; senão o primeiro válido; senão instala o padrão embutido. */
-SMK_SIZE static void boot_load(void)
+SMK_SIZE static void boot_preset(void)
 {
-    device_load();
     uint8_t *tmp = scratch;
     int first_valid = -1;
     for (unsigned s = 0; s < SMK_PRESET_SLOTS; ++s) {
@@ -396,6 +454,37 @@ SMK_SIZE static void boot_load(void)
     }
     if (first_valid >= 0 && flash_load((unsigned)first_valid, tmp) == SMK_ERR_OK) activate(tmp, (unsigned)first_valid);
     else activate(active, install_default());
+}
+
+SMK_SIZE static void boot_load(void)
+{
+    device_load();
+    int first = glob.magic != GLOB_MAGIC;
+    boot_preset();
+    if (first) glob_first();
+}
+
+/* Grava as configurações; com o padrão só na RAM, ele vira o preset 1. */
+SMK_SIZE static int glob_store(void)
+{
+    if (current < SMK_PRESET_SLOTS) return device_store();
+    smk_preset_seal(active);
+    int err = flash_store(0, active);
+    if (!err) current = view.slot = 0;
+    return err;
+}
+
+/* Configurações vindas do site. */
+SMK_SIZE static void glob_apply(const uint8_t *g)
+{
+    ctl_map_pedal_release(&map);
+    if (g[0] != active[SMK_P_KEY_CH]) ctl_map_release_toggles(&map);
+    if (cal_state == CTL_CAL_PEDAL) cal_state = 0;
+    smk_globals_put(active, g);
+    glob_sync();
+    arp_load();
+    ctl_map_pedal_apply(&map);
+    touch();
 }
 
 /* ---------- protocolo ---------- */
@@ -434,6 +523,7 @@ SMK_SIZE static void handle(uint8_t cmd, const uint8_t *pl, size_t n)
         uint8_t f[SMK_MAX_TX];
         if (n < 2 || pl[1] >= SMK_N_CHUNKS) { ack(cmd, SMK_ERR_BAD_LEN); return; }
         const uint8_t *src = active;
+        if (pl[0] == 0x7F && !pl[1]) smk_preset_seal(active);      /* o menu GLOBAL muda active sem refazer o CRC */
         if (pl[0] != 0x7F) {
             if (pl[0] >= SMK_PRESET_SLOTS) { ack(cmd, SMK_ERR_BAD_SLOT); return; }
             uint32_t off = (uint32_t)pl[1] * SMK_CHUNK_SIZE;
@@ -473,6 +563,22 @@ SMK_SIZE static void handle(uint8_t cmd, const uint8_t *pl, size_t n)
         if (n < 1) { ack(cmd, SMK_ERR_BAD_LEN); return; }
         int err = flash_load(pl[0], scratch);
         if (!err) activate(scratch, pl[0]);
+        ack(cmd, (uint8_t)err);
+        return;
+    }
+    case SMK_CMD_GLOBALS: {
+        uint8_t g[SMK_GLOBALS_SIZE], f[SMK_MAX_TX];
+        if (!n) {
+            smk_globals_get(active, g);
+            reply(f, smk_frame_globals(0, g, f, sizeof f));
+            return;
+        }
+        int err = smk_globals_parse(pl, n, g);
+        if (!err) {
+            glob_apply(g);
+            global_dirty = 1;
+            if (pl[0] && !(err = glob_store())) global_dirty = 0;
+        }
         ack(cmd, (uint8_t)err);
         return;
     }
@@ -612,16 +718,39 @@ SMK_SIZE static void learn_finish(const uint8_t *f)
 }
 
 /* ---------- API ---------- */
-/* ---------- menu GLOBAL: campos do cabeçalho do preset ativo ---------- */
+/* ---------- menu GLOBAL: edita active (cabeçalho e slot PEDAL) e copia para o registro do aparelho ---------- */
 _Static_assert(CTL_G_CURVE_FIXED == SMK_VEL_FIXED, "curva FIXA");
 static const uint8_t g_off[CTL_GLOBAL_ITEMS] = { SMK_P_KEY_CH, SMK_P_VEL_CURVE, SMK_P_VEL_FIXED, SMK_P_OCTAVE, SMK_P_TRANSPOSE,
-                                                SMK_P_ARP_MODE, SMK_P_ARP_DIV, SMK_P_ARP_OCT, SMK_P_ARP_GATE, 0, 0 };
-static const int8_t g_min[CTL_GLOBAL_ITEMS] = { 0, SMK_VEL_LINEAR, 1, -3, -12, 0, 0, 1, 10, 0, 0 };
-static const int8_t g_max[CTL_GLOBAL_ITEMS] = { 15, SMK_VEL_FIXED, 127, 3, 12, CTL_ARP_MODES - 1, CTL_ARP_DIVS - 1, 4, 100, 1, 1 };
+                                                SMK_P_ARP_MODE, SMK_P_ARP_DIV, SMK_P_ARP_OCT, SMK_P_ARP_GATE };
+static const int8_t g_min[CTL_GLOBAL_ITEMS] = { 0, SMK_VEL_LINEAR, 1, -3, -12, 0, 0, 1, 10, [CTL_G_PED_CC] = 1 };
+static const int8_t g_max[CTL_GLOBAL_ITEMS] = { 15, SMK_VEL_FIXED, 127, 3, 12, CTL_ARP_MODES - 1, CTL_ARP_DIVS - 1, 4, 100,
+                                              CTL_PEDAL_EXP, CTL_PCH_10, 95, 1, 1, 1, 1, 1 };
+
+static uint8_t *pedal_cfg(void) { return active + SMK_SLOTS_OFFSET + SMK_IDX_PEDAL * SMK_SLOT_SIZE; }
+
+/* Itens do pedal no menu: ficam no slot PEDAL, não no cabeçalho. */
+SMK_SIZE static int pedal_get(unsigned i)
+{
+    const uint8_t *s = pedal_cfg();
+    switch (i) {
+    case CTL_G_PED_MODE: return (int)ctl_map_pedal_mode(&map);
+    case CTL_G_PED_CC: return s[SMK_S_PARAM] & 0x7F;
+    case CTL_G_PED_POL: return (int)ctl_map_pedal_inverted(&map);
+    case CTL_G_PED_CAL: return s[SMK_S_MIN] < s[SMK_S_MAX] && (s[SMK_S_MIN] || s[SMK_S_MAX] < 127);
+    case CTL_G_PED_XPS: return !!(s[SMK_S_FLAGS] & SMK_FLAG_SUS_XPS);
+    }
+    unsigned a = smk_slot_mask(s, 0), b = smk_slot_mask(s, 1), ch = 0;
+    if (a != b) return CTL_PCH_KEYS;
+    if (a == SMK_PEDAL_ALL) return CTL_PCH_ALL;
+    if (a & (a - 1u)) return CTL_PCH_VARIOS;
+    while (a >>= 1) ++ch;
+    return ch < 7 ? (int)ch + CTL_PCH_1 : ch == 9 ? CTL_PCH_10 : (int)ch + CTL_PCH_RAW;
+}
 
 /* Valor mostrado no menu a partir do byte do preset (e o contrário em global_edit). */
 static int global_get(unsigned i)
 {
+    if (i >= CTL_G_PED_MODE && i <= CTL_G_PED_XPS) return pedal_get(i);
     uint8_t b = active[g_off[i]];
     switch (i) {
     case CTL_G_KEYCH: return b & 0x0F;
@@ -637,9 +766,85 @@ static int global_get(unsigned i)
     }
 }
 
+static void glob_edited(void) { glob_sync(); global_dirty = 1; }
+
+SMK_SIZE static void pedal_cal(void)
+{
+    uint32_t now = fm1_millis();
+    if (pcal_used && now - pcal_since < PCAL_GUARD_MS) return;
+    pcal_used = 1; pcal_since = now;
+    if (!cal_state) {
+        cal_state = CTL_CAL_PEDAL;
+        pcal_lo = pcal_hi = map.pedal_raw;                    /* 0xFF = ainda não leu */
+    } else {
+        cal_state = 0;
+        int ok = pcal_hi != 0xFF && pcal_hi - pcal_lo >= SMK_PEDAL_CAL_MIN;
+        if (ok) {
+            uint8_t *s = pedal_cfg();
+            int inv = s[SMK_S_FLAGS] & SMK_FLAG_INVERT;       /* min/max valem depois da polaridade */
+            ctl_map_pedal_release(&map);
+            s[SMK_S_MIN] = (uint8_t)(inv ? 127 - pcal_hi : pcal_lo);
+            s[SMK_S_MAX] = (uint8_t)(inv ? 127 - pcal_lo : pcal_hi);
+            map.pedal_moved = 1;
+            glob_edited();
+        }
+        ctl_map_pedal_apply(&map);                            /* recusada: volta com os limites de antes */
+        action(ok ? "PEDAL CALIBRADO" : "CALIB RECUSADA", -1);
+    }
+    touch();
+}
+
+/* Solta o pedal com a config antiga, muda o slot e reenvia a posição com a nova. */
+SMK_SIZE static void pedal_edit(int delta)
+{
+    uint8_t *s = pedal_cfg();
+    unsigned mode = ctl_map_pedal_mode(&map);
+    if (global_sel != CTL_G_PED_MODE && mode == CTL_PEDAL_OTHER) return;
+    if (mode != CTL_PEDAL_EXP && (global_sel == CTL_G_PED_CC || global_sel == CTL_G_PED_CAL)) return;
+    if (global_sel == CTL_G_PED_CAL) { pedal_cal(); return; }
+    int old = pedal_get(global_sel), v = old + delta;
+    if (old > g_max[global_sel]) v = delta > 0 ? g_min[global_sel] : g_max[global_sel];   /* fora da lista: entra por uma ponta */
+    if (v < g_min[global_sel]) v = g_min[global_sel];
+    if (v > g_max[global_sel]) v = g_max[global_sel];
+    if (global_sel == CTL_G_PED_CC && (v == 32 || v == 64)) v += delta > 0 ? 1 : -1;
+    if (v == old) return;
+    ctl_map_pedal_release(&map);
+    switch (global_sel) {
+    case CTL_G_PED_MODE:
+        if (mode == CTL_PEDAL_OTHER) {                        /* estava desligado ou com outra função: começa do padrão */
+            memset(s, 0, SMK_SLOT_SIZE);
+            s[SMK_S_KIND] = SMK_KIND_CC; s[SMK_S_CH] = SMK_CH_KEY; s[SMK_S_MAX] = 127;
+            s[SMK_S_BANK_MSB] = s[SMK_S_BANK_LSB] = SMK_NO_BANK;
+        }
+        if (s[SMK_S_MIN] > s[SMK_S_MAX]) s[SMK_S_FLAGS] ^= SMK_FLAG_INVERT;      /* invertido do jeito antigo */
+        if (s[SMK_S_MIN] >= s[SMK_S_MAX]) { s[SMK_S_MIN] = 0; s[SMK_S_MAX] = 127; }
+        s[SMK_S_MODE] = v == CTL_PEDAL_EXP ? SMK_MODE_ABS : SMK_MODE_MOMENTARY;
+        s[SMK_S_PARAM] = v == CTL_PEDAL_EXP ? SMK_PEDAL_EXP_CC : 64;
+        break;
+    case CTL_G_PED_CH:
+        s[SMK_S_NSTEPS] = v == CTL_PCH_ALL ? SMK_MASK_NSTEPS : 0;
+        s[SMK_S_STEPS] = v == CTL_PCH_ALL ? SMK_PEDAL_ALL & 0xFF : 0;
+        s[SMK_S_STEPS + 1] = v == CTL_PCH_ALL ? SMK_PEDAL_ALL >> 8 : 0;
+        s[SMK_S_CH] = (uint8_t)(v <= CTL_PCH_ALL ? SMK_CH_KEY : v == CTL_PCH_10 ? 9 : v - CTL_PCH_1);
+        break;
+    case CTL_G_PED_CC: s[SMK_S_PARAM] = (uint8_t)v; break;
+    case CTL_G_PED_POL: {                                     /* espelha a calibração junto */
+        uint8_t lo = s[SMK_S_MIN];
+        s[SMK_S_FLAGS] ^= SMK_FLAG_INVERT;
+        s[SMK_S_MIN] = (uint8_t)(127 - s[SMK_S_MAX]); s[SMK_S_MAX] = (uint8_t)(127 - lo);
+        break;
+    }
+    case CTL_G_PED_XPS: s[SMK_S_FLAGS] ^= SMK_FLAG_SUS_XPS; break;
+    }
+    ctl_map_pedal_apply(&map);
+    glob_edited();
+    touch();
+}
+
 /* Knob no menu: muda o item escolhido. Vale na hora (o mapper e o arp leem o preset ativo). */
 SMK_SIZE static void global_edit(int delta)
 {
+    if (global_sel >= CTL_G_PED_MODE && global_sel <= CTL_G_PED_XPS) { pedal_edit(delta); return; }
     if (global_sel == CTL_G_CAL || cal_state) { cal_step(); return; }   /* calibração: o knob avança as etapas */
     if (global_sel == CTL_G_ARP_GATE) delta *= 5;
     int v = global_get(global_sel) + delta;
@@ -656,17 +861,20 @@ SMK_SIZE static void global_edit(int delta)
     int raw = v;
     if (global_sel == CTL_G_ARP_DIV) raw = (v + 3) % CTL_ARP_DIVS;   /* byte 0 = 1/16 */
     else if (global_sel == CTL_G_ARP_OCT) raw = v - 1;
+    int moves = global_sel == CTL_G_KEYCH && pedal_get(CTL_G_PED_CH) == CTL_PCH_KEYS;   /* o pedal muda de canal junto */
+    if (moves) ctl_map_pedal_release(&map);
     if (global_sel == CTL_G_KEYCH) ctl_map_release_toggles(&map);
     active[g_off[global_sel]] = (uint8_t)raw;
+    if (moves) ctl_map_pedal_apply(&map);
     arp_load();
-    global_dirty = 1;
+    glob_edited();
     touch();
 }
 
-/* GLOBAL: abre o menu; ao fechar, salva no slot do preset (na task de controle, via ctl_poll). */
+/* GLOBAL: abre o menu; ao fechar, salva no aparelho, para todos os presets (na task de controle, via ctl_poll). */
 SMK_SIZE static void global_toggle(void)
 {
-    if (cal_state) { cal_state = 0; action("CALIB CANCELADA", -1); touch(); return; }   /* fica no menu */
+    if (cal_state) { cal_state = 0; ctl_map_pedal_apply(&map); action("CALIB CANCELADA", -1); touch(); return; }   /* fica no menu */
     global_open = !global_open;
     if (!global_open && cfg_dirty) { cfg_dirty = 0; cfg_save = 1; }
     if (global_open) { global_sel = 0; action("CONFIGURACOES", -1); }
@@ -680,6 +888,8 @@ SMK_SIZE void ctl_init(void)
 {
     default_preset(active);
     smk_preset_seal(active);
+    glob.magic = 0;
+    global_open = global_dirty = global_save = 0;
     ctl_map_init(&map, active, out_midi, 0);
     ctl_arp_init(&arp, out_midi, 0);
     arp_load();
@@ -758,6 +968,7 @@ SMK_SIZE void ctl_poll(void)
         bt_pending = 1;
     }
     bt_run(now);
+    if (xsus_done != xsus_seq) { xsus_done = xsus_seq; ctl_map_sus_xps(&map, xsus_val); }
     arp_run(now);
     if (cal_save) {
         cal_save = 0;
@@ -765,15 +976,11 @@ SMK_SIZE void ctl_poll(void)
     }
     if (cfg_save) {
         cfg_save = 0;
-        int err = device_store();
-        if (err) action("ERRO AO SALVAR", -1);
-        else if (!global_dirty) action("CONFIG SALVA", -1);      /* senão quem avisa é a gravação do preset */
+        if (!global_save) action(device_store() ? "ERRO AO SALVAR" : "CONFIG SALVA", -1);   /* senão vai junto, logo abaixo */
     }
     if (global_save) {
         global_save = 0;
-        smk_preset_seal(active);
-        unsigned slot = current < SMK_PRESET_SLOTS ? current : 0;      /* padrão só na RAM: vira o preset 1 */
-        if (flash_store(slot, active) == SMK_ERR_OK) { current = view.slot = (uint8_t)slot; global_dirty = 0; action("CONFIG SALVA", -1); }
+        if (glob_store() == SMK_ERR_OK) { global_dirty = 0; action("CONFIG SALVA", -1); }
         else action("ERRO AO SALVAR", -1);
     }
     if (learn_pad_pending != 0xFF && !rx.length && now - learn_since > LEARN_TIMEOUT_MS) learn_finish(0);
@@ -796,8 +1003,18 @@ SMK_SIZE void ctl_poll(void)
     rx.length = 0;
 }
 
+/* Depois de um botão ou pad do preset: se ele mandou All Notes Off (pânico), solta também pedal, sustain travado e EXP. */
+SMK_SIZE static void panic_check(void)
+{
+    if (!panic_seen) return;
+    panic_seen = 0;
+    ctl_map_sus_panic(&map, panic_sus0);
+    action("PANICO", -1);
+}
+
 SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
 {
+    panic_seen = 0; panic_sus0 = 0;
     if (kind == SMK37_BUTTON && id < BTN_COUNT) {
         uint32_t bit = 1u << id;
         if (value) buttons |= bit; else buttons &= ~bit;
@@ -832,6 +1049,7 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
             return 1;
         }
         idx = ctl_map_pad(&map, id, value > 0 ? (unsigned)value : 0);
+        panic_check();
         if (idx >= 0 && value > 0) {
             const uint8_t *ps = active + SMK_SLOTS_OFFSET + (unsigned)idx * SMK_SLOT_SIZE;
             if (ps[SMK_S_KIND] == SMK_KIND_PROGRAM) view_tone(ps, id);
@@ -847,7 +1065,7 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
         else if (id < 6) {
             unsigned w = id - 4, raw = value > 0 ? (unsigned)value : 0;
             wraw[w] = (uint16_t)raw;
-            if (cal_state) {                                   /* calibrando: só mede, não manda MIDI */
+            if (cal_state && cal_state != CTL_CAL_PEDAL) {     /* calibrando: só mede, não manda MIDI */
                 if (raw < wmin[w]) wmin[w] = (uint16_t)raw;
                 if (raw > wmax[w]) wmax[w] = (uint16_t)raw;
                 touch();
@@ -856,7 +1074,21 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
             idx = ctl_map_wheel(&map, w, wheel_value(w, raw));
         }
         break;
-    case SMK37_PEDAL:    idx = ctl_map_pedal(&map, value > 0 ? (unsigned)value : 0); break;
+    case SMK37_PEDAL: {
+        unsigned raw = value > 0 ? (unsigned)value : 0;
+        if (cal_state == CTL_CAL_PEDAL) {                      /* calibrando: só mede */
+            if (raw > 127) raw = 127;
+            if (pcal_hi == 0xFF) pcal_lo = pcal_hi = (uint8_t)raw;
+            if (raw < pcal_lo) pcal_lo = (uint8_t)raw;
+            if (raw > pcal_hi) pcal_hi = (uint8_t)raw;
+            map.pedal_raw = (uint8_t)raw;
+            touch();
+            return 1;
+        }
+        idx = ctl_map_pedal(&map, raw);
+        if (idx >= 0 && ctl_map_pedal_mode(&map) == CTL_PEDAL_EXP) action("EXPR", map.value[idx]);
+        break;
+    }
     case SMK37_BUTTON:
         if (id < BTN_COUNT) event(SMK_EVENT_BUTTON_BASE + id, value ? 127 : 0);
         if (id == BTN_KNOB_BANK) {
@@ -881,6 +1113,7 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
             for (unsigned n = 0; n < SMK_COUNT_BUTTON; ++n)
                 if (ids[n] == id) {
                     int bi = ctl_map_button(&map, n, value != 0);
+                    panic_check();
                     if (bi >= 0 && value) event((unsigned)bi, map.value[bi]);
                     return 1;
                 }
@@ -1012,7 +1245,14 @@ SMK_SIZE void ctl_midi_in(unsigned source, const uint8_t *m, size_t n)
     if (!m || n < 2 || source != FM1_MIDI_USB) return;
     uint8_t st = m[0] & 0xF0;
     if (st == 0xB0 && n >= 3) {
-        if (m[1] == 0) pend_msb = m[2];
+        if (m[1] == 64) {
+            if (m[2] == sus_tx_val && fm1_millis() - sus_tx_ms <= SUS_ECHO_MS) return;
+            xsus_val = m[2] >= 64;
+            __atomic_signal_fence(__ATOMIC_SEQ_CST);
+            ++xsus_seq;
+            fm1_control_request();
+        }
+        else if (m[1] == 0) pend_msb = m[2];
         else if (m[1] == 32) pend_lsb = m[2];
     } else if (st == 0xC0) {
         cap_msb = pend_msb; cap_lsb = pend_lsb; cap_pc = m[1];
@@ -1027,10 +1267,12 @@ SMK_SIZE void ctl_view_get(struct ctl_view *v)
     v->fader_bank = (uint8_t)ctl_map_bank(&map, CTL_BANK_FADER);
     v->pad_bank = (uint8_t)ctl_map_bank(&map, CTL_BANK_PAD);
     v->octave = map.oct_shift;
+    v->sustain = map.sus_out != 0;
     v->learn = learn_armed;
     v->bt = (uint8_t)(bt_on ? CTL_BT_ON | bt_link : 0);
     v->global = global_open;
     v->cal_state = cal_state; v->wraw[0] = wraw[0]; v->wraw[1] = wraw[1];
+    if (cal_state == CTL_CAL_PEDAL) { v->wraw[0] = map.pedal_raw == 0xFF ? 0 : map.pedal_raw; v->wraw[1] = (uint16_t)(pcal_hi - pcal_lo); }
     v->arp_on = arp.on; v->arp_hold = arp.hold; v->arp_mode = arp.mode; v->arp_div = arp.div;
     v->clock_ext = clk_seen && fm1_millis() - clk_last_ms < 500u;
     v->bpm = (uint16_t)((2500000u + clk_tick_us / 2u) / clk_tick_us);
