@@ -105,10 +105,13 @@ SMK_SIZE static unsigned latch_mask(const struct ctl_map *m)
     return mask;
 }
 
+/* O sustain do XPS não depende do pedal do SMK: vai sempre para o canal das teclas. */
+static unsigned xps_mask(const struct ctl_map *m) { return m->sus_xps ? 1u << key_ch(m) : 0; }
+
 /* Leva o CC64 de cada canal para o OU das fontes; só manda onde mudou. */
 SMK_SIZE static void sus_update(struct ctl_map *m, unsigned src)
 {
-    unsigned want = latch_mask(m) | (m->sus_local || m->sus_xps ? pedal_mask(m) : 0), old = m->sus_out;
+    unsigned want = latch_mask(m) | xps_mask(m) | (m->sus_local ? pedal_mask(m) : 0), old = m->sus_out;
     m->sus_out = (uint16_t)want;
     m->sus_src = (uint8_t)src;
     send_cc(m, want & ~old, 64, 127);
@@ -134,16 +137,16 @@ unsigned ctl_map_pedal_inverted(const struct ctl_map *m)
 
 SMK_SIZE void ctl_map_sus_xps(struct ctl_map *m, int down)
 {
-    if (!(pedal_slot(m)[SMK_S_FLAGS] & SMK_FLAG_SUS_XPS) || ctl_map_pedal_mode(m) == CTL_PEDAL_OTHER) return;
+    if (!(pedal_slot(m)[SMK_S_FLAGS] & SMK_FLAG_SUS_XPS)) return;
     m->sus_xps = (uint8_t)!!down;
     sus_update(m, CTL_SUS_XPS);
 }
 
-/* Zera as fontes do pedal e manda CC64 = 0 em mask (além do que estiver ligado), menos onde uma trava segura. */
+/* Solta o pedal do SMK e manda CC64 = 0 em mask (além do que estiver ligado), menos onde uma trava ou o XPS segura. */
 SMK_SIZE static void sus_drop(struct ctl_map *m, unsigned mask)
 {
-    unsigned keep = latch_mask(m);
-    m->sus_local = m->sus_xps = 0;
+    unsigned keep = latch_mask(m) | xps_mask(m);
+    m->sus_local = 0;
     mask |= m->sus_out;
     m->sus_out = (uint16_t)keep;
     send_cc(m, mask & ~keep, 64, 0);
@@ -174,6 +177,7 @@ SMK_SIZE void ctl_map_pedal_apply(struct ctl_map *m)
 SMK_SIZE void ctl_map_sus_panic(struct ctl_map *m, unsigned done)
 {
     for (unsigned i = 0; i < SMK_N_SLOTS; ++i) if (is_latch(slot_ptr(m, i))) BIT_SET(m->on, i, 0);
+    m->sus_xps = 0;
     m->sus_out &= (uint16_t)~done;
     sus_drop(m, (ctl_map_pedal_mode(m) == CTL_PEDAL_OTHER ? 0 : pedal_mask(m)) & ~done);
     exp_release(m);
@@ -439,6 +443,7 @@ int ctl_map_slot_on(const struct ctl_map *m, unsigned idx)
 
 SMK_SIZE void ctl_map_release_toggles(struct ctl_map *m)
 {
+    if (m->sus_xps) { m->sus_xps = 0; sus_update(m, CTL_SUS_XPS); }
     for (unsigned i = 0; i < SMK_N_SLOTS; ++i) {
         const uint8_t *s = slot_ptr(m, i);
         if (!BIT_GET(m->on, i) || s[SMK_S_KIND] != SMK_KIND_CC || s[SMK_S_MODE] != SMK_MODE_TOGGLE || s[SMK_S_CH] != SMK_CH_KEY) continue;
@@ -471,6 +476,7 @@ SMK_SIZE void ctl_map_panic(struct ctl_map *m)
     for (unsigned i = 0; i < CTL_PADS; ++i)
         if (m->pads[i].note != 0xFF) { send3(m, (uint8_t)(0x80 | m->pads[i].ch), m->pads[i].note, 0); m->pads[i].note = 0xFF; }
     unsigned ch = key_ch(m);
+    m->sus_xps = 0;
     for (unsigned i = 0; i < SMK_N_SLOTS; ++i) if (is_latch(slot_ptr(m, i))) BIT_SET(m->on, i, 0);
     sus_drop(m, (ctl_map_pedal_mode(m) == CTL_PEDAL_OTHER ? 0 : pedal_mask(m)) | 1u << ch);    /* solta sustain */
     /* O EXP fica como está: o pedal é igual em todos os presets, e mandar 127 daria um salto de volume na troca. */

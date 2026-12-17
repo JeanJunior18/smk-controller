@@ -146,6 +146,18 @@ int main(void)
         ctl_map_pedal(&m, 127); ctl_map_sus_xps(&m, 0); EXPECT_NONE("xps solta, pedal segura");
         ctl_map_sus_xps(&m, 1); ctl_map_pedal(&m, 0); EXPECT_NONE("pedal solta, xps segura");
         ctl_map_sus_xps(&m, 0); EXPECT("os dois soltos", 0xB6, 64, 0);
+        /* O sustain do XPS vai só para o canal das teclas, com qualquer canal e modo do pedal */
+        ctl_map_release_toggles(&m); clear();          /* portamento ligado lá em cima */
+        s[SMK_S_CH] = 4;
+        ctl_map_sus_xps(&m, 1); EXPECT("xps: canal das teclas, não o do pedal", 0xB6, 64, 127);
+        ctl_map_pedal(&m, 127); EXPECT("xps: pedal no canal dele", 0xB4, 64, 127);
+        ctl_map_pedal_release(&m); EXPECT("xps: release do pedal não solta o do XPS", 0xB4, 64, 0);
+        ctl_map_pedal(&m, 0); clear();
+        ctl_map_release_toggles(&m); EXPECT("xps: trocar o canal das teclas solta", 0xB6, 64, 0);
+        s[SMK_S_KIND] = SMK_KIND_OFF;
+        ctl_map_sus_xps(&m, 1); EXPECT("xps: vale com o pedal desligado", 0xB6, 64, 127);
+        ctl_map_sus_xps(&m, 0); EXPECT("xps: solta com o pedal desligado", 0xB6, 64, 0);
+        memcpy(s, keep, sizeof keep);
         /* Release com a config antiga: pisado em 5+6+7 */
         s[SMK_S_NSTEPS] = SMK_MASK_NSTEPS; s[SMK_S_STEPS] = 0x70; s[SMK_S_STEPS + 1] = 0;
         ctl_map_pedal(&m, 127); EXPECT("combinação 5+6+7", 0xB4, 64, 127, 0xB5, 64, 127, 0xB6, 64, 127);

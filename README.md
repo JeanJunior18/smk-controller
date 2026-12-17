@@ -67,9 +67,11 @@ O slot PEDAL, com `kind` CC, faz parte das configurações do SMK (abaixo): vale
 | mode + param | MOMENTARY + 64 = SUS (liga em 70, desliga em 57); ABS + CC (menos 0, 32 e 64) = EXP |
 | nsteps, steps | `nsteps` = 2: `steps[0..1]` é a máscara de canais (bit n = canal n+1; ALL = `0x027F`); senão vale o `ch` |
 | min, max | calibração do EXP, depois da polaridade |
-| flags | INVERT = polaridade; SUS_XPS (`0x04`) = soma o CC64 que vem do XPS |
+| flags | INVERT = polaridade; SUS_XPS (`0x04`) = leva o CC64 que vem do XPS ao canal das teclas |
 
-O CC64 que sai é o OU do pedal, do XPS e dos botões que travam o sustain.
+SUS DO XPS é um liga/desliga à parte: vale só para o canal das teclas, com qualquer modo e canal do pedal do SMK (até desligado).
+
+Em cada canal, o CC64 que sai é o OU do pedal, do XPS e dos botões que travam o sustain.
 
 ## Configurações do SMK
 Canal das teclas, velocity, oitava, transpose, arpejador e pedal valem para todos os presets. Ficam num registro no fim do setor do slot 0, aplicado por cima do preset aberto. No GLOBAL, elas são salvas ao sair do menu; no site, com "Salvar configurações". Vindo da 0.9.6, o primeiro boot copia as do preset que abre ao ligar.

@@ -695,19 +695,19 @@ int main(void)
             fs[SMK_S_FLAGS] == SMK_FLAG_SUS_XPS && fs[SMK_S_NSTEPS] == 2 && fs[SMK_S_STEPS] == 0x7F && fs[SMK_S_STEPS + 1] == 2, "pedal: salvo no aparelho");
       /* caso principal: EXP no SMK + sustain do XPS */
       now_ms += 100; clear(); XSUS(6, 127); ctl_view_get(&b);
-      CHECK(usb_msgs == 8 && usb[1] == 64 && usb[2] == 127 && !strcmp(b.action, "SUSTAIN ON XPS") && b.sustain, "xps: sustain em ALL");
+      CHECK(usb_msgs == 1 && usb[0] == 0xB6 && usb[1] == 64 && usb[2] == 127 && !strcmp(b.action, "SUSTAIN ON XPS") && b.sustain, "xps: sustain só no canal das teclas");
       clear(); XSUS(4, 127); CHECK(usb_n == 0, "xps: repetido não reenvia");
       clear(); PEDAL(90); CHECK(usb_msgs == 8 && usb[1] == 11, "xps: EXP e sustain juntos");
-      now_ms += 100; clear(); XSUS(2, 0); CHECK(usb_msgs == 8 && usb[2] == 0, "xps: solta");
+      now_ms += 100; clear(); XSUS(2, 0); CHECK(usb_msgs == 1 && usb[0] == 0xB6 && usb[2] == 0, "xps: solta");
       clear(); XSUS(2, 0); now_ms += 5; XSUS(3, 127);
-      CHECK(usb_msgs == 8 && usb[2] == 127, "antieco: valor diferente passa");
+      CHECK(usb_msgs == 1 && usb[2] == 127, "antieco: valor diferente passa");
       now_ms += 100; XSUS(6, 0); now_ms += 100;
       /* pânico (CHORD) com tudo ligado */
       PRESS(13); XSUS(6, 127); clear(); PRESS(9); ctl_view_get(&b);
       CHECK(!b.sustain && !strcmp(b.action, "PANICO") && !(ctl_led_mask() & (1u << 13)), "pânico: solta pedal, XPS e PARAM");
       { unsigned z = 0, e = 0; for (size_t i = 0; i + 2 < usb_n; i += 3) { if (usb[i + 1] == 64 && !usb[i + 2]) z |= 1u << (usb[i] & 15); if (usb[i + 1] == 11 && usb[i + 2] == 127) e |= 1u << (usb[i] & 15); }
         CHECK(z == SMK_PEDAL_ALL && e == SMK_PEDAL_ALL, "pânico: CC64 = 0 e EXP = 127 nos canais"); }
-      now_ms += 100; clear(); XSUS(6, 0); XSUS(6, 127); CHECK(usb_msgs == 8 && usb[2] == 127, "pânico: sustain volta a funcionar");
+      now_ms += 100; clear(); XSUS(6, 0); XSUS(6, 127); CHECK(usb_msgs == 1 && usb[2] == 127, "pânico: sustain volta a funcionar");
       /* troca de preset com tudo pisado: solta nos canais do preset antigo */
       PEDAL(50); clear(); cmd(SMK_CMD_SELECT, &s0n, 1);
       { unsigned z = 0, e = 0; for (size_t i = 0; i + 2 < usb_n && usb[i] != 0xF0; i += 3) { if (usb[i + 1] == 64 && !usb[i + 2]) z |= 1u << (usb[i] & 15); if (usb[i + 1] == 11 && usb[i + 2] == 127) e |= 1u << (usb[i] & 15); }
@@ -718,9 +718,18 @@ int main(void)
       clear(); PEDAL(60); CHECK(usb_msgs == 8 && usb[1] == 11 && usb[2] == 64, "troca de preset: EXP continua funcionando");
       /* antieco: o mesmo CC64 que saiu há até 20 ms é ignorado; depois vale */
       now_ms += 100; PRESS(13); now_ms += 20; XSUS(6, 127); clear(); PRESS(13); CHECK(usb_msgs == 1 && usb[2] == 0, "antieco: eco em 20 ms ignorado");
-      now_ms += 100; PRESS(13); now_ms += 21; clear(); XSUS(6, 127); CHECK(usb_msgs == 7, "sustain do XPS depois de 21 ms vale (parte 7 já estava ligada)");
+      now_ms += 100; PRESS(13); now_ms += 21; clear(); XSUS(6, 127); CHECK(usb_n == 0, "sustain do XPS depois de 21 ms vale (parte 7 já estava ligada)");
       clear(); PRESS(13); CHECK(usb_n == 0, "PARAM solto com o XPS segurando: continua");
       now_ms += 100; XSUS(6, 0);
+      /* SUS DO XPS liga e desliga no menu mesmo com o pedal do SMK desligado */
+      q[SMK_SLOTS_OFFSET + SMK_IDX_PEDAL * SMK_SLOT_SIZE + SMK_S_KIND] = SMK_KIND_OFF; set_globals(q, 0);
+      PRESS(10); for (int i = 0; i < CTL_G_PED_XPS; ++i) PRESS(3);
+      ctl_view_get(&b); CHECK(b.gsel == CTL_G_PED_XPS && b.gval[CTL_G_PED_MODE] == CTL_PEDAL_OTHER && !b.gval[CTL_G_PED_XPS], "xps: menu com o pedal desligado");
+      KNOB(1); ctl_view_get(&b); CHECK(b.gval[CTL_G_PED_XPS] == 1 && b.gval[CTL_G_PED_MODE] == CTL_PEDAL_OTHER, "xps: liga sem mexer no pedal");
+      now_ms += 100; clear(); XSUS(2, 127); CHECK(usb_msgs == 1 && usb[0] == 0xB6 && usb[2] == 127, "xps: sustenta as teclas");
+      clear(); KNOB(-1); CHECK(usb_msgs == 1 && usb[0] == 0xB6 && usb[2] == 0, "xps: desligar solta");
+      now_ms += 100; clear(); XSUS(2, 127); CHECK(usb_n == 0, "xps: desligado ignora");
+      PRESS(10); ctl_poll();
       fm1_flash_erase(CTL_FIRST_SECTOR * 4096); write_preset(1, p, 1); }
 
     /* Configurações do aparelho: valem para todos os presets; learn fica só no preset aberto */

@@ -130,7 +130,7 @@ static void ctl_global_menu(const struct ctl_view *v)
         int pm = v->gval[CTL_G_PED_MODE];
         int off = (i == CTL_G_VFIX && v->gval[CTL_G_CURVE] != CTL_G_CURVE_FIXED) ||    /* só vale na curva FIXA */
                   ((i == CTL_G_PED_CC || i == CTL_G_PED_CAL) && pm != CTL_PEDAL_EXP) ||   /* só no EXP */
-                  (i > CTL_G_PED_MODE && i <= CTL_G_PED_XPS && pm == CTL_PEDAL_OTHER);
+                  (i > CTL_G_PED_MODE && i < CTL_G_PED_XPS && pm == CTL_PEDAL_OTHER);
         uint16_t bg = sel ? PANEL : BACK;
         if (sel) paint_fill(0, y, 240, 20, PANEL);
         if (sel) paint_fill(0, y, 3, 20, ACCENT);
@@ -237,7 +237,7 @@ void ctl_screen_page(void)
                 ctl_pedal_ch(t + 4, v->gval[CTL_G_PED_CH], v->gval[CTL_G_KEYCH]);
                 if (v->gval[CTL_G_PED_XPS]) strcat(t, "+XPS");
                 ctl_text_right(234, 212, t, 1, TEXT, BACK);
-            }
+            } else if (v->gval[CTL_G_PED_XPS]) ctl_text_right(234, 212, "SUS XPS", 1, TEXT, BACK);
             if (v->learn) text(6, 226, "SEQ REC: TOQUE UM PAD", 1, AMBER, BACK);
             else text(6, 226, !v->bt ? "BT MIDI OFF" : v->bt & CTL_BT_MIDI ? "BT MIDI PRONTO" : v->bt & CTL_BT_LINK ? "BT CONECTADO - ABRA A PORTA MIDI" : "BT MIDI AGUARDANDO", 1,
                       !v->bt ? DIM : v->bt & CTL_BT_MIDI ? GREEN : AMBER, BACK);

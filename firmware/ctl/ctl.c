@@ -478,6 +478,7 @@ SMK_SIZE static int glob_store(void)
 SMK_SIZE static void glob_apply(const uint8_t *g)
 {
     ctl_map_pedal_release(&map);
+    ctl_map_sus_xps(&map, 0);                                 /* a flag pode estar saindo */
     if (g[0] != active[SMK_P_KEY_CH]) ctl_map_release_toggles(&map);
     if (cal_state == CTL_CAL_PEDAL) cal_state = 0;
     smk_globals_put(active, g);
@@ -799,6 +800,14 @@ SMK_SIZE static void pedal_edit(int delta)
 {
     uint8_t *s = pedal_cfg();
     unsigned mode = ctl_map_pedal_mode(&map);
+    if (global_sel == CTL_G_PED_XPS) {                        /* liga/desliga à parte: não mexe no pedal do SMK */
+        if ((delta > 0) == pedal_get(CTL_G_PED_XPS)) return;
+        ctl_map_sus_xps(&map, 0);
+        s[SMK_S_FLAGS] ^= SMK_FLAG_SUS_XPS;
+        glob_edited();
+        touch();
+        return;
+    }
     if (global_sel != CTL_G_PED_MODE && mode == CTL_PEDAL_OTHER) return;
     if (mode != CTL_PEDAL_EXP && (global_sel == CTL_G_PED_CC || global_sel == CTL_G_PED_CAL)) return;
     if (global_sel == CTL_G_PED_CAL) { pedal_cal(); return; }
@@ -812,7 +821,9 @@ SMK_SIZE static void pedal_edit(int delta)
     switch (global_sel) {
     case CTL_G_PED_MODE:
         if (mode == CTL_PEDAL_OTHER) {                        /* estava desligado ou com outra função: começa do padrão */
+            uint8_t xps = s[SMK_S_FLAGS] & SMK_FLAG_SUS_XPS;
             memset(s, 0, SMK_SLOT_SIZE);
+            s[SMK_S_FLAGS] = xps;
             s[SMK_S_KIND] = SMK_KIND_CC; s[SMK_S_CH] = SMK_CH_KEY; s[SMK_S_MAX] = 127;
             s[SMK_S_BANK_MSB] = s[SMK_S_BANK_LSB] = SMK_NO_BANK;
         }
@@ -834,7 +845,6 @@ SMK_SIZE static void pedal_edit(int delta)
         s[SMK_S_MIN] = (uint8_t)(127 - s[SMK_S_MAX]); s[SMK_S_MAX] = (uint8_t)(127 - lo);
         break;
     }
-    case CTL_G_PED_XPS: s[SMK_S_FLAGS] ^= SMK_FLAG_SUS_XPS; break;
     }
     ctl_map_pedal_apply(&map);
     glob_edited();

@@ -56,8 +56,8 @@ int ctl_map_pedal(struct ctl_map *m, unsigned value);
 /* Pedal e sustain. O CC64 que sai é o OU do pedal, do sustain do XPS e dos botões/pads que travam o CC64 (TOGGLE). */
 unsigned ctl_map_pedal_mode(const struct ctl_map *m);
 unsigned ctl_map_pedal_inverted(const struct ctl_map *m);
-void ctl_map_sus_xps(struct ctl_map *m, int down);      /* CC64 vindo do XPS (só vale com a flag SUS_XPS) */
-/* Antes de mudar a config do pedal: solta o sustain (do pedal e do XPS) e devolve o EXP a 127 nos canais atuais. */
+void ctl_map_sus_xps(struct ctl_map *m, int down);      /* CC64 vindo do XPS: vai para o canal das teclas, seja qual for o modo e o canal do pedal (só com a flag SUS_XPS) */
+/* Antes de mudar a config do pedal: solta o sustain do pedal (o do XPS continua) e devolve o EXP a 127 nos canais atuais. */
 void ctl_map_pedal_release(struct ctl_map *m);
 void ctl_map_pedal_apply(struct ctl_map *m);            /* depois de mudar: reenvia a posição do EXP */
 /* O preset mandou All Notes Off (botão de pânico): solta também as travas. done = canais em que ele já mandou CC64 = 0. */
@@ -72,7 +72,7 @@ unsigned ctl_map_key_ch(const struct ctl_map *m);
 /* OCTAVE -/+: soma delta e limita a -3..+3. Retorna o deslocamento atual. */
 int ctl_map_octave(struct ctl_map *m, int delta);
 
-/* Antes de trocar o canal das teclas: desliga os CCs travados (TOGGLE, ex.: sustain) que o seguem, senão ficam presos no antigo. */
+/* Antes de trocar o canal das teclas: desliga o sustain do XPS e os CCs travados (TOGGLE, ex.: sustain) que o seguem, senão ficam presos no antigo. */
 void ctl_map_release_toggles(struct ctl_map *m);
 
 void ctl_map_set_bank(struct ctl_map *m, unsigned which, unsigned bank);

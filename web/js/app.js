@@ -414,7 +414,10 @@ const editor = {
       p.vel_curve === 3 ? num('Velocity fixa', 'vel_fixed', 1, 127) : null,
       num('Oitava', 'octave', -3, 3), num('Transpose', 'transpose', -12, 12),
       h('fieldset', {}, h('legend', {}, 'Pedal'),
-        h('button', { type: 'button', class: 'wide', onclick: () => this.pick('pedal', 0) }, `Configurar o pedal (${pedal})`)),
+        h('button', { type: 'button', class: 'wide', onclick: () => this.pick('pedal', 0) }, `Configurar o pedal (${pedal})`),
+        h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: !!(p.pedal.flags & C.FLAG.SUS_XPS), onchange: e => {
+          p.pedal.flags = e.target.checked ? p.pedal.flags | C.FLAG.SUS_XPS : p.pedal.flags & ~C.FLAG.SUS_XPS;
+        } }), 'Sus XPS: o pedal ligado no XPS sustenta as teclas do SMK')),
       h('fieldset', {}, h('legend', {}, 'Arpejador'),
         choose('Modo', ARP_MODES, () => (p.arp_mode < 5 ? p.arp_mode : 0), v => { p.arp_mode = v; }),
         choose('Nota', ARP_DIVS, () => (p.arp_div < 6 ? (p.arp_div + 3) % 6 : 3), v => { p.arp_div = (v + 3) % 6; }),
@@ -533,7 +536,7 @@ const editor = {
     if (slot.kind !== K.OFF) {
       const what = isPad ? 'Remover do pad' : s.kind === 'button' ? 'Remover do botão' : 'Desligar este controle';
       fields.push(h('div', { class: 'wide' }, h('button', { type: 'button', class: 'danger', onclick: () => {
-        Object.assign(slot, emptySlot());              // desligado, sem cor: o pad fica apagado
+        Object.assign(slot, emptySlot(), { flags: s.kind === 'pedal' ? slot.flags & C.FLAG.SUS_XPS : 0 });   // desligado, sem cor: o pad fica apagado
         this.renderControl(); s.kind === 'pedal' ? settingsChanged() : editorChanged();
         toast(isPad ? `Pad ${s.id + 1} vazio` : 'Controle desligado');
       } }, what)));
@@ -550,9 +553,9 @@ const editor = {
     const mode = pedalMode(slot);
     return h('label', { class: 'wide' }, 'Pedal', h('select', { onchange: e => {
       const v = e.target.value;
-      if (v === 'other') { slot.mode = M.TOGGLE; slot.nsteps = 0; slot.flags = 0; }
+      if (v === 'other') { slot.mode = M.TOGGLE; slot.nsteps = 0; slot.flags &= C.FLAG.SUS_XPS; }
       else {
-        if (mode === 'other') Object.assign(slot, emptySlot());
+        if (mode === 'other') Object.assign(slot, emptySlot(), { flags: slot.flags & C.FLAG.SUS_XPS });
         if (slot.min > slot.max) slot.flags ^= C.FLAG.INVERT;      // invertido do jeito antigo
         if (slot.min >= slot.max) Object.assign(slot, { min: 0, max: 127 });
         Object.assign(slot, { kind: K.CC }, v === 'exp' ? { mode: M.ABS, param: C.PEDAL_EXP_CC } : { mode: M.MOMENTARY, param: 64 });
@@ -597,9 +600,6 @@ const editor = {
     fields.push(h('label', {}, 'Polaridade', h('select', { onchange: () => {
       Object.assign(slot, { flags: slot.flags ^ C.FLAG.INVERT, min: 127 - slot.max, max: 127 - slot.min }); redraw();   // a calibração espelha junto
     } }, [['Normal', false], ['Invertida', true]].map(([t, v]) => h('option', { selected: inverted === v }, t)))));
-    fields.push(h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: !!(slot.flags & C.FLAG.SUS_XPS), onchange: e => {
-      slot.flags = e.target.checked ? slot.flags | C.FLAG.SUS_XPS : slot.flags & ~C.FLAG.SUS_XPS;
-    } }), 'Sus XPS: repassa a estes canais o sustain do pedal ligado no XPS'));
     if (exp) fields.push(h('p', { class: 'wide' }, 'Para calibrar pisando no pedal, use GLOBAL > PEDAL CALIB no SMK.'));
     return fields;
   },

@@ -57,7 +57,7 @@ MODE = {
     "TRIGGER": 4,    # pad: envia uma vez ao apertar (valor = max)
 }
 
-FLAG = {"INVERT": 0x01, "PICKUP": 0x02, "SUS_XPS": 0x04}   # SUS_XPS: só no PEDAL, soma o sustain (CC64) que vem do XPS
+FLAG = {"INVERT": 0x01, "PICKUP": 0x02, "SUS_XPS": 0x04}   # SUS_XPS: só no PEDAL, leva o sustain (CC64) do XPS ao canal das teclas, com qualquer modo do pedal
 # Flags do preset. CH_FOLLOW: pads, knobs (banco 1) e botões já foram ligados ao canal das teclas. Sem ela (presets até a 0.9.2),
 # firmware e site trocam por CH_KEY, ao carregar, os que estão no canal das teclas ou no antigo padrão (CH_LEGACY).
 PRESET_FLAG = {"BOOT": 0x01, "CH_FOLLOW": 0x04}   # 0x02: usada só na 0.9.3 de teste, sem os botões

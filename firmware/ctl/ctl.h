@@ -7,7 +7,7 @@
 
 #define CTL_FW_MAJOR 0
 #define CTL_FW_MINOR 10
-#define CTL_FW_PATCH 0
+#define CTL_FW_PATCH 1
 
 /* Setores da flash de usuário usados pelos presets (slots de projeto 7..14). */
 #define CTL_FIRST_SECTOR 7u
