@@ -142,8 +142,14 @@ PRESET_FIELDS = [  # (nome, offset, tamanho, signed)
     # arp_oct   oitavas - 1 (0..3)
     # arp_gate  % da duração do passo (10..100); 0 = 75
     ("arp_mode", 27, 1, False), ("arp_div", 28, 1, False), ("arp_oct", 29, 1, False), ("arp_gate", 30, 1, False),
-    # 31 reservado
+    # Dual: as teclas tocam também num segundo canal. É do preset (fica fora das configurações do aparelho).
+    # bit 7 = ligado; bit 6 = canal escolhido; bits 0-3 = canal (0-15). Byte 0 (presets antigos) = desligado, canal padrão.
+    ("dual", 31, 1, False),
 ]
+DUAL_ON = 0x80
+DUAL_SET = 0x40
+DUAL_DEFAULT_CH = 4      # parte 5, quando o canal ainda não foi escolhido
+CH_ALLOWED = [0, 1, 2, 3, 4, 5, 6, 9]   # canais que o menu e o site oferecem (1-7 e 10, as partes do XPS)
 ARP_MODES = ["UP", "DOWN", "UP&DOWN", "RANDOM", "ORDEM"]
 ARP_DIVS = [("1/4", 24), ("1/8", 12), ("1/8T", 8), ("1/16", 6), ("1/16T", 4), ("1/32", 3)]   # (nome, pulsos de clock)
 SLOTS_OFFSET = 32

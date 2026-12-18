@@ -15,6 +15,26 @@ SMK_SIZE static const uint8_t *slot_ptr(const struct ctl_map *m, unsigned idx)
 static unsigned key_ch(const struct ctl_map *m) { return m->preset[SMK_P_KEY_CH] & 0x0F; }
 unsigned ctl_map_key_ch(const struct ctl_map *m) { return key_ch(m); }
 
+/* Dual: byte do preset (bit 7 ligado, bit 6 canal escolhido, bits 0-3 canal). Igual ao das teclas = desligado. */
+SMK_SIZE int ctl_map_dual_ch(const struct ctl_map *m)
+{
+    unsigned b = m->preset[SMK_P_DUAL];
+    unsigned ch = b & SMK_DUAL_SET ? b & 0x0Fu : SMK_DUAL_DEFAULT_CH;
+    return (b & SMK_DUAL_ON) && ch != key_ch(m) ? (int)ch : -1;
+}
+
+SMK_SIZE unsigned ctl_map_keys_mask(const struct ctl_map *m)
+{
+    int d = ctl_map_dual_ch(m);
+    return 1u << key_ch(m) | (d >= 0 ? 1u << d : 0);
+}
+
+/* Canal do slot como máscara: os que seguem as teclas (CH_KEY) tocam também no dual. */
+static unsigned ch_mask(const struct ctl_map *m, const uint8_t *s)
+{
+    return s[SMK_S_CH] == SMK_CH_KEY ? ctl_map_keys_mask(m) : 1u << (s[SMK_S_CH] & 0x0F);
+}
+
 /* ---------- saída ---------- */
 SMK_SIZE static unsigned msg_len(uint8_t status)
 {
@@ -61,10 +81,16 @@ SMK_SIZE int ctl_emit_stream(const uint8_t *b, size_t n, ctl_out_fn out, void *u
 SMK_SIZE static void send_slot(struct ctl_map *m, unsigned idx, uint8_t value)
 {
     uint8_t buf[96];
-    int n = smk_slot_render(slot_ptr(m, idx), value, (uint8_t)key_ch(m), buf, sizeof buf);
-    if (n > 0) ctl_emit_stream(buf, (size_t)n, m->out, m->user);
-    m->value[idx] = value;
     const uint8_t *s = slot_ptr(m, idx);
+    int n = smk_slot_render(s, value, (uint8_t)key_ch(m), buf, sizeof buf);
+    if (n > 0) ctl_emit_stream(buf, (size_t)n, m->out, m->user);
+    /* Dual: pitch e modulação que seguem as teclas vão também para a outra parte (pads, knobs e botões não). */
+    int d = ctl_map_dual_ch(m);
+    if (d >= 0 && (idx == SMK_IDX_PITCH || idx == SMK_IDX_MOD) && s[SMK_S_CH] == SMK_CH_KEY) {
+        n = smk_slot_render(s, value, (uint8_t)d, buf, sizeof buf);
+        if (n > 0) ctl_emit_stream(buf, (size_t)n, m->out, m->user);
+    }
+    m->value[idx] = value;
     if (s[SMK_S_KIND] == SMK_KIND_CC && s[SMK_S_PARAM] == 64) {      /* CC64 direto (ex.: pad MOMENTARY): mantém sus_out em dia */
         unsigned ch = 1u << ((s[SMK_S_CH] == SMK_CH_KEY ? key_ch(m) : s[SMK_S_CH]) & 0x0F);
         m->sus_out = (uint16_t)(value >= 64 ? m->sus_out | ch : m->sus_out & ~ch);
@@ -79,7 +105,12 @@ SMK_SIZE static void send3(struct ctl_map *m, uint8_t a, uint8_t b, uint8_t c)
 
 /* ---------- pedal e sustain ---------- */
 static const uint8_t *pedal_slot(const struct ctl_map *m) { return slot_ptr(m, SMK_IDX_PEDAL); }
-static unsigned pedal_mask(const struct ctl_map *m) { return smk_slot_mask(pedal_slot(m), (uint8_t)key_ch(m)); }
+/* Pedal que pega o canal das teclas pega também o do dual. */
+static unsigned pedal_mask(const struct ctl_map *m)
+{
+    unsigned mask = smk_slot_mask(pedal_slot(m), (uint8_t)key_ch(m));
+    return mask >> key_ch(m) & 1u ? mask | ctl_map_keys_mask(m) : mask;
+}
 
 SMK_SIZE static void send_cc(struct ctl_map *m, unsigned mask, unsigned cc, unsigned val)
 {
@@ -100,13 +131,13 @@ SMK_SIZE static unsigned latch_mask(const struct ctl_map *m)
     for (unsigned i = 0; i < SMK_N_SLOTS; ++i) {
         const uint8_t *s = slot_ptr(m, i);
         if (i != SMK_IDX_PEDAL && BIT_GET(m->on, i) && is_latch(s))
-            mask |= 1u << ((s[SMK_S_CH] == SMK_CH_KEY ? key_ch(m) : s[SMK_S_CH]) & 0x0F);
+            mask |= ch_mask(m, s);
     }
     return mask;
 }
 
 /* O sustain do XPS não depende do pedal do SMK: vai sempre para o canal das teclas. */
-static unsigned xps_mask(const struct ctl_map *m) { return m->sus_xps ? 1u << key_ch(m) : 0; }
+static unsigned xps_mask(const struct ctl_map *m) { return m->sus_xps ? ctl_map_keys_mask(m) : 0; }
 
 /* Leva o CC64 de cada canal para o OU das fontes; só manda onde mudou. */
 SMK_SIZE static void sus_update(struct ctl_map *m, unsigned src)
@@ -220,13 +251,13 @@ static int button_slot(struct ctl_map *m, unsigned idx, int pressed, unsigned ve
             if (!pressed) return (int)idx;
             int on = !BIT_GET(m->on, idx);
             BIT_SET(m->on, idx, on);
-            if (on) { held->note = s[SMK_S_PARAM]; held->ch = (uint8_t)ch; send3(m, (uint8_t)(0x90 | ch), s[SMK_S_PARAM], scale(s, velocity) ? scale(s, velocity) : 1); }
+            if (on) { held->note = s[SMK_S_PARAM]; held->ch = (uint8_t)ch; held->ch2 = 0xFF; send3(m, (uint8_t)(0x90 | ch), s[SMK_S_PARAM], scale(s, velocity) ? scale(s, velocity) : 1); }
             else if (held->note != 0xFF) { send3(m, (uint8_t)(0x80 | held->ch), held->note, 0); held->note = 0xFF; }
             return (int)idx;
         }
         if (pressed) {
             uint8_t v = scale(s, velocity);
-            held->note = s[SMK_S_PARAM]; held->ch = (uint8_t)ch;
+            held->note = s[SMK_S_PARAM]; held->ch = (uint8_t)ch; held->ch2 = 0xFF;
             send3(m, (uint8_t)(0x90 | ch), held->note, v ? v : 1);
         } else if (held->note != 0xFF) {
             send3(m, (uint8_t)(0x80 | held->ch), held->note, 0);
@@ -333,23 +364,39 @@ SMK_SIZE unsigned ctl_map_velocity(const struct ctl_map *m, unsigned velocity)
     return v ? v : 1;
 }
 
+/* Note Off de uma nota segurada, nos dois canais se ela saiu em dual. */
+SMK_SIZE static void held_off(struct ctl_map *m, struct ctl_held *h)
+{
+    if (h->note == 0xFF) return;
+    send3(m, (uint8_t)(0x80 | h->ch), h->note, 0);
+    if (h->ch2 != 0xFF) send3(m, (uint8_t)(0x80 | h->ch2), h->note, 0);
+    h->note = 0xFF;
+}
+
 SMK_SIZE int ctl_map_key(struct ctl_map *m, unsigned id, unsigned velocity)
 {
     if (id >= CTL_KEYS) return -1;
     struct ctl_held *h = &m->keys[id];
-    if (!velocity) {
-        if (h->note != 0xFF) { send3(m, (uint8_t)(0x80 | h->ch), h->note, 0); h->note = 0xFF; }
-        return -1;
-    }
-    if (h->note != 0xFF) send3(m, (uint8_t)(0x80 | h->ch), h->note, 0);
+    held_off(m, h);
+    if (!velocity) return -1;
     int note = ctl_map_key_note(m, id);
-    if (note < 0) { h->note = 0xFF; return -1; }
+    if (note < 0) return -1;
     unsigned v = ctl_map_velocity(m, velocity);
+    int d = ctl_map_dual_ch(m);
     h->note = (uint8_t)note;
     h->ch = (uint8_t)key_ch(m);
+    h->ch2 = (uint8_t)(d >= 0 ? d : 0xFF);
     send3(m, (uint8_t)(0x90 | h->ch), h->note, (uint8_t)v);
+    if (d >= 0) send3(m, (uint8_t)(0x90 | d), h->note, (uint8_t)v);
     return -1;
 }
+
+SMK_SIZE void ctl_map_keys_off(struct ctl_map *m)
+{
+    for (unsigned i = 0; i < CTL_KEYS; ++i) held_off(m, &m->keys[i]);
+}
+
+SMK_SIZE void ctl_map_keys_sync(struct ctl_map *m) { sus_update(m, CTL_SUS_NONE); }
 
 SMK_SIZE int ctl_map_pad(struct ctl_map *m, unsigned id, unsigned velocity)
 {
@@ -471,16 +518,14 @@ SMK_SIZE unsigned ctl_map_bank(const struct ctl_map *m, unsigned which)
 
 SMK_SIZE void ctl_map_panic(struct ctl_map *m)
 {
-    for (unsigned i = 0; i < CTL_KEYS; ++i)
-        if (m->keys[i].note != 0xFF) { send3(m, (uint8_t)(0x80 | m->keys[i].ch), m->keys[i].note, 0); m->keys[i].note = 0xFF; }
-    for (unsigned i = 0; i < CTL_PADS; ++i)
-        if (m->pads[i].note != 0xFF) { send3(m, (uint8_t)(0x80 | m->pads[i].ch), m->pads[i].note, 0); m->pads[i].note = 0xFF; }
-    unsigned ch = key_ch(m);
+    ctl_map_keys_off(m);
+    for (unsigned i = 0; i < CTL_PADS; ++i) held_off(m, &m->pads[i]);
+    unsigned keys = ctl_map_keys_mask(m);
     m->sus_xps = 0;
     for (unsigned i = 0; i < SMK_N_SLOTS; ++i) if (is_latch(slot_ptr(m, i))) BIT_SET(m->on, i, 0);
-    sus_drop(m, (ctl_map_pedal_mode(m) == CTL_PEDAL_OTHER ? 0 : pedal_mask(m)) | 1u << ch);    /* solta sustain */
+    sus_drop(m, (ctl_map_pedal_mode(m) == CTL_PEDAL_OTHER ? 0 : pedal_mask(m)) | keys);    /* solta sustain */
     /* O EXP fica como está: o pedal é igual em todos os presets, e mandar 127 daria um salto de volume na troca. */
-    send3(m, (uint8_t)(0xB0 | ch), 123, 0);   /* All Notes Off */
+    send_cc(m, keys, 123, 0);   /* All Notes Off */
 }
 
 SMK_SIZE uint32_t ctl_map_pad_color(const struct ctl_map *m, unsigned id)

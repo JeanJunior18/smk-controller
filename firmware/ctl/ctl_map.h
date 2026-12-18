@@ -16,7 +16,7 @@ enum { CTL_BANK_KNOB, CTL_BANK_FADER, CTL_BANK_PAD };
 
 enum { CTL_SUS_NONE, CTL_SUS_SMK, CTL_SUS_XPS };
 
-struct ctl_held { uint8_t note, ch; };   /* note 0xFF = livre */
+struct ctl_held { uint8_t note, ch, ch2; };   /* note 0xFF = livre; ch2 = canal do dual (0xFF = nenhum) */
 
 struct ctl_map {
     const uint8_t *preset;                /* SMK_PRESET_SIZE bytes, já validado */
@@ -69,6 +69,14 @@ int ctl_map_slot_on(const struct ctl_map *m, unsigned idx);
 int ctl_map_key_note(const struct ctl_map *m, unsigned id);
 unsigned ctl_map_velocity(const struct ctl_map *m, unsigned velocity);
 unsigned ctl_map_key_ch(const struct ctl_map *m);
+/* Dual: canal que toca junto com as teclas (0..15), ou -1 se desligado ou igual ao canal das teclas. */
+int ctl_map_dual_ch(const struct ctl_map *m);
+/* Canais das teclas como máscara (bit n = canal n): o das teclas mais o do dual. */
+unsigned ctl_map_keys_mask(const struct ctl_map *m);
+/* Antes de mudar o dual ou o canal das teclas: Note Off das teclas seguradas nos canais de agora. */
+void ctl_map_keys_off(struct ctl_map *m);
+/* Depois: leva o sustain (pedal, travas e XPS) para os canais novos. */
+void ctl_map_keys_sync(struct ctl_map *m);
 /* OCTAVE -/+: soma delta e limita a -3..+3. Retorna o deslocamento atual. */
 int ctl_map_octave(struct ctl_map *m, int delta);
 

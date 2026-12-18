@@ -157,6 +157,7 @@ def encode_preset(p):
     b[22] = p["key_ch"]; b[23] = p["vel_curve"]; b[24] = p["vel_fixed"]
     b[25] = p["octave"] & 0xFF; b[26] = p["transpose"] & 0xFF
     b[27] = p.get("arp_mode", 0); b[28] = p.get("arp_div", 0); b[29] = p.get("arp_oct", 0); b[30] = p.get("arp_gate", 0)
+    b[31] = p.get("dual", 0)
     for i, s in enumerate(p["slots"]):
         o = SLOTS_OFFSET + i * SLOT_SIZE
         b[o:o + SLOT_SIZE] = encode_slot(s)
@@ -172,7 +173,7 @@ def decode_preset(b):
     return dict(flags=b[5], name=b[6:22].rstrip(b"\0").decode("ascii"),
                 key_ch=b[22], vel_curve=b[23], vel_fixed=b[24],
                 octave=s8(b[25]), transpose=s8(b[26]),
-                arp_mode=b[27], arp_div=b[28], arp_oct=b[29], arp_gate=b[30],
+                arp_mode=b[27], arp_div=b[28], arp_oct=b[29], arp_gate=b[30], dual=b[31],
                 slots=[decode_slot(b[SLOTS_OFFSET + i * SLOT_SIZE:SLOTS_OFFSET + (i + 1) * SLOT_SIZE])
                        for i in range(N_SLOTS)])
 

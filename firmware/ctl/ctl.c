@@ -32,6 +32,8 @@ static uint8_t enabled = 1, learn, current = 0x7F, boot_pending = 1;
 static uint32_t buttons;
 static uint8_t shift_used, playing, learn_armed;
 static uint8_t global_open, global_sel, global_dirty, global_save;   /* menu GLOBAL */
+static uint8_t preset_dirty, preset_save;     /* menu GLOBAL, seção PRESET (dual): grava o preset aberto */
+static uint8_t help_page;                     /* ajuda no PATCH: 1..CTL_HELP_PAGES, 0 = fechada */
 
 /* Arpejador: segue o MIDI clock do XPS (F8, 24 por semínima). Sem clock há 500 ms, usa o último tempo medido. */
 #define BTN_ARP 6
@@ -90,6 +92,10 @@ static uint8_t pend_msb = SMK_NO_BANK, pend_lsb = SMK_NO_BANK;
  * Resposta DT1: +0x02 MSB, +0x03 LSB, +0x04 PC do tone. */
 enum { XPS_DEV = 0x10, PART_BLOCK = 0x50, LEARN_TIMEOUT_MS = 800, FLASH_MS = 1000 };
 static uint8_t learn_pad_pending = 0xFF, learn_part, flash_pad = 0xFF;
+/* Dual: pergunta ao XPS o tone da parte do dual (mesmo pedido do learn) para mostrar na tela. */
+static uint8_t dual_q_part = 0xFF;
+static volatile uint8_t dual_want;
+static uint32_t dual_q_since;
 static uint32_t learn_since, flash_until, flash_color;
 static uint8_t rx_from_xps, rx_port = FM1_MIDI_USB, learn_port = FM1_MIDI_USB;
 
@@ -125,6 +131,7 @@ static void action(const char *text, int value)
     put_str(view.action, sizeof view.action, text, sizeof view.action);
     view.value = (int16_t)value;
     view.vmax = 127;
+    view.action_ms = fm1_millis();
     touch();
 }
 
@@ -208,6 +215,16 @@ SMK_SIZE static void out_midi(const uint8_t *m, size_t n, void *user)
     (void)fm1_midi_send_port(FM1_MIDI_USB, m, n);
     /* Bluetooth: a mesma saída. Se a fila encher, uma nota pode ficar presa lá: o ctl_poll manda All Notes Off. */
     if (bt_on && (fm1_midi_ready_ports() & (1u << FM1_MIDI_BLE)) && fm1_midi_send_port(FM1_MIDI_BLE, m, n) == -2) bt_lost = 1;
+}
+
+/* Arpejador: no dual, cada nota sai também na outra parte. */
+SMK_SIZE static void arp_out(const uint8_t *m, size_t n, void *user)
+{
+    out_midi(m, n, user);
+    int d = ctl_map_dual_ch(&map);
+    if (d < 0 || n != 3 || (m[0] & 0xE0) != 0x80 || (m[0] & 0x0F) != ctl_map_key_ch(&map)) return;
+    uint8_t c[3] = { (uint8_t)((m[0] & 0xF0) | d), m[1], m[2] };
+    out_midi(c, 3, user);
 }
 
 SMK_SIZE static void reply(const uint8_t *f, int n)
@@ -415,6 +432,17 @@ SMK_SIZE static void follow_keys(void)
     smk_preset_seal(active);
 }
 
+/* O dual mudou (preset aberto, menu): esquece o tone da parte antiga e pergunta o da nova. */
+SMK_SIZE static void dual_changed(void)
+{
+    int d = ctl_map_dual_ch(&map);
+    view.dual_part = (uint8_t)(d >= 0 ? d + 1 : 0);
+    view.dual_tone[0] = view.dual_id[0] = 0;
+    dual_q_part = 0xFF;
+    dual_want = d >= 0;
+    touch();
+}
+
 SMK_SIZE static void activate(const uint8_t *preset, unsigned slot)
 {
     view.tone_pad = 0; view.tone_part = 0;
@@ -430,7 +458,7 @@ SMK_SIZE static void activate(const uint8_t *preset, unsigned slot)
     put_str(view.preset, sizeof view.preset, (const char *)active + SMK_P_NAME, SMK_NAME_MAX);
     view.slot = (uint8_t)slot;
     view.porta = 0;
-    touch();
+    dual_changed();
 }
 
 /* Nenhum preset na flash: o padrão embutido vira o preset 1. Se o slot 0 não puder ser lido ou tiver um preset nosso
@@ -671,6 +699,7 @@ SMK_SIZE static void learn_assign(unsigned id, uint8_t msb, uint8_t lsb, uint8_t
     if (flash_store(slot, active) == SMK_ERR_OK) {
         current = (uint8_t)slot; view.slot = (uint8_t)slot;
         pad_flash(id, 0xFFFFFF);
+        view.learn_ok_ms = fm1_millis(); view.learn_ok_pad = (uint8_t)(id + 1);
         char t[20] = "TONE SALVO PAD ";
         put_num(t + 15, (int)id + 1);
         action(t, -1);
@@ -680,26 +709,62 @@ SMK_SIZE static void learn_assign(unsigned id, uint8_t msb, uint8_t lsb, uint8_t
     }
 }
 
+/* RQ1 do bloco "Scene Part" da parte (índice 0..15). */
+SMK_SIZE static void part_request(unsigned part)
+{
+    uint8_t rq[17] = { 0xF0, 0x41, XPS_DEV, 0x01, 0x06, 0x09, 0x11,
+                       0x01, 0x00, (uint8_t)(1 + part), 0x00, 0x00, 0x00, 0x00, PART_BLOCK, 0, 0xF7 };
+    unsigned sum = 0;
+    for (unsigned i = 7; i < 15; ++i) sum += rq[i];
+    rq[15] = (uint8_t)((128 - sum % 128) % 128);
+    (void)fm1_midi_send_port(FM1_MIDI_USB, rq, sizeof rq);      /* só interessa ao XPS */
+}
+
 /* SEQ REC armado + pad: pergunta ao XPS qual tone está na parte das teclas. */
 SMK_SIZE static void learn_request(unsigned id)
 {
     unsigned key = active[SMK_P_KEY_CH] & 0x0F;
     learn_part = (uint8_t)(key < 7 ? key : 6);          /* ch7 -> parte 7 (índice 6) */
-    uint8_t rq[17] = { 0xF0, 0x41, XPS_DEV, 0x01, 0x06, 0x09, 0x11,
-                       0x01, 0x00, (uint8_t)(1 + learn_part), 0x00, 0x00, 0x00, 0x00, PART_BLOCK, 0, 0xF7 };
-    unsigned sum = 0;
-    for (unsigned i = 7; i < 15; ++i) sum += rq[i];
-    rq[15] = (uint8_t)((128 - sum % 128) % 128);
+    if (dual_q_part != 0xFF) dual_want = 1;             /* o learn tem a vez; o dual pergunta de novo depois */
+    dual_q_part = 0xFF;
     learn_pad_pending = (uint8_t)id;
     learn_since = fm1_millis();
-    (void)fm1_midi_send_port(FM1_MIDI_USB, rq, sizeof rq);      /* só interessa ao XPS */
+    part_request(learn_part);
 }
+
+/* Parte cuja resposta estamos esperando: a do learn ou a do dual. */
+static unsigned asked_part(void) { return learn_pad_pending != 0xFF ? learn_part : dual_q_part; }
 
 SMK_SIZE static int is_part_reply(const uint8_t *f, size_t n)
 {
-    return learn_pad_pending != 0xFF && n == 13 + PART_BLOCK && f[0] == 0xF0 && f[1] == 0x41 &&
+    unsigned part = asked_part();
+    return part != 0xFF && n == 13 + PART_BLOCK && f[0] == 0xF0 && f[1] == 0x41 &&
            f[3] == 0x01 && f[4] == 0x06 && f[5] == 0x09 && f[6] == 0x12 &&
-           f[7] == 0x01 && f[8] == 0x00 && f[9] == 1 + learn_part && f[10] == 0x00;
+           f[7] == 0x01 && f[8] == 0x00 && f[9] == 1 + part && f[10] == 0x00;
+}
+
+/* Dual: nome do tone que o XPS respondeu. Usa o nome de um pad do preset com o mesmo tone; senão só o código. */
+SMK_SIZE static void dual_tone_set(uint8_t msb, uint8_t lsb, uint8_t pc)
+{
+    tone_code(msb, lsb, pc, view.dual_id);
+    view.dual_tone[0] = 0;
+    for (unsigned i = 0; i < SMK_COUNT_PAD; ++i) {
+        const uint8_t *s = active + SMK_SLOTS_OFFSET + (SMK_IDX_PAD + i) * SMK_SLOT_SIZE;
+        if (s[SMK_S_KIND] != SMK_KIND_PROGRAM || s[SMK_S_PARAM] != pc || s[SMK_S_BANK_MSB] != msb || s[SMK_S_BANK_LSB] != lsb || !s[SMK_S_TMPL_LEN]) continue;
+        put_str(view.dual_tone, sizeof view.dual_tone, (const char *)s + SMK_S_TMPL, s[SMK_S_TMPL_LEN] < 16 ? s[SMK_S_TMPL_LEN] : 16);
+        break;
+    }
+    if (!view.dual_tone[0] && view.dual_id[0] != '-') put_str(view.dual_tone, sizeof view.dual_tone, view.dual_id, 8);
+    touch();
+}
+
+SMK_SIZE static void dual_request(void)
+{
+    int d = ctl_map_dual_ch(&map);
+    if (d < 0 || learn_pad_pending != 0xFF) return;
+    dual_q_part = (uint8_t)d;
+    dual_q_since = fm1_millis();
+    part_request((unsigned)d);
 }
 
 SMK_SIZE static void learn_finish(const uint8_t *f)
@@ -721,11 +786,38 @@ SMK_SIZE static void learn_finish(const uint8_t *f)
 /* ---------- API ---------- */
 /* ---------- menu GLOBAL: edita active (cabeçalho e slot PEDAL) e copia para o registro do aparelho ---------- */
 _Static_assert(CTL_G_CURVE_FIXED == SMK_VEL_FIXED, "curva FIXA");
-static const uint8_t g_off[CTL_GLOBAL_ITEMS] = { SMK_P_KEY_CH, SMK_P_VEL_CURVE, SMK_P_VEL_FIXED, SMK_P_OCTAVE, SMK_P_TRANSPOSE,
-                                                SMK_P_ARP_MODE, SMK_P_ARP_DIV, SMK_P_ARP_OCT, SMK_P_ARP_GATE };
-static const int8_t g_min[CTL_GLOBAL_ITEMS] = { 0, SMK_VEL_LINEAR, 1, -3, -12, 0, 0, 1, 10, [CTL_G_PED_CC] = 1 };
-static const int8_t g_max[CTL_GLOBAL_ITEMS] = { 15, SMK_VEL_FIXED, 127, 3, 12, CTL_ARP_MODES - 1, CTL_ARP_DIVS - 1, 4, 100,
-                                              CTL_PEDAL_EXP, CTL_PCH_10, 95, 1, 1, 1, 1, 1 };
+static const uint8_t g_off[CTL_GLOBAL_ITEMS] = { [CTL_G_DUAL] = SMK_P_DUAL, [CTL_G_DUALCH] = SMK_P_DUAL,
+    [CTL_G_KEYCH] = SMK_P_KEY_CH, [CTL_G_CURVE] = SMK_P_VEL_CURVE, [CTL_G_VFIX] = SMK_P_VEL_FIXED, [CTL_G_OCT] = SMK_P_OCTAVE,
+    [CTL_G_TRANSP] = SMK_P_TRANSPOSE, [CTL_G_ARP_MODE] = SMK_P_ARP_MODE, [CTL_G_ARP_DIV] = SMK_P_ARP_DIV,
+    [CTL_G_ARP_OCT] = SMK_P_ARP_OCT, [CTL_G_ARP_GATE] = SMK_P_ARP_GATE };
+static const int8_t g_min[CTL_GLOBAL_ITEMS] = { [CTL_G_CURVE] = SMK_VEL_LINEAR, [CTL_G_VFIX] = 1, [CTL_G_OCT] = -3, [CTL_G_TRANSP] = -12,
+    [CTL_G_ARP_OCT] = 1, [CTL_G_ARP_GATE] = 10, [CTL_G_PED_CC] = 1 };
+static const int8_t g_max[CTL_GLOBAL_ITEMS] = { [CTL_G_DUAL] = 1, [CTL_G_DUALCH] = 15, [CTL_G_KEYCH] = 15, [CTL_G_CURVE] = SMK_VEL_FIXED,
+    [CTL_G_VFIX] = 127, [CTL_G_OCT] = 3, [CTL_G_TRANSP] = 12, [CTL_G_ARP_MODE] = CTL_ARP_MODES - 1, [CTL_G_ARP_DIV] = CTL_ARP_DIVS - 1,
+    [CTL_G_ARP_OCT] = 4, [CTL_G_ARP_GATE] = 100, [CTL_G_PED_MODE] = CTL_PEDAL_EXP, [CTL_G_PED_CH] = CTL_PCH_10, [CTL_G_PED_CC] = 95,
+    [CTL_G_PED_POL] = 1, [CTL_G_PED_CAL] = 1, [CTL_G_PED_XPS] = 1, [CTL_G_BT] = 1, [CTL_G_CAL] = 1 };
+static const uint8_t ch_allowed[SMK_CH_ALLOWED_N] = SMK_CH_ALLOWED;
+
+/* Próximo canal da lista (1-7 e 10) na direção de delta. Fora da lista: entra pela ponta mais próxima. skip = canal a pular (-1 = nenhum). */
+SMK_SIZE static int ch_step(int ch, int delta, int skip)
+{
+    int i = -1;
+    for (unsigned k = 0; k < SMK_CH_ALLOWED_N; ++k) if (ch_allowed[k] == ch) i = (int)k;
+    if (i < 0) {                                      /* fora da lista: o primeiro permitido acima (ou abaixo) dele */
+        i = delta > 0 ? (int)SMK_CH_ALLOWED_N : -1;
+        for (unsigned k = 0; k < SMK_CH_ALLOWED_N; ++k)
+            if (delta > 0 ? ch_allowed[k] > ch && (int)k < i : ch_allowed[k] < ch) i = (int)k;
+        if (i < 0 || i >= (int)SMK_CH_ALLOWED_N) i = delta > 0 ? (int)SMK_CH_ALLOWED_N - 1 : 0;
+        if (ch_allowed[i] != skip) return ch_allowed[i];
+    }
+    for (int step = delta > 0 ? 1 : -1, n = delta > 0 ? delta : -delta; n > 0; --n) {
+        int j = i + step;
+        if (j >= 0 && j < (int)SMK_CH_ALLOWED_N && ch_allowed[j] == skip) j += step;
+        if (j < 0 || j >= (int)SMK_CH_ALLOWED_N) break;
+        i = j;
+    }
+    return ch_allowed[i];
+}
 
 static uint8_t *pedal_cfg(void) { return active + SMK_SLOTS_OFFSET + SMK_IDX_PEDAL * SMK_SLOT_SIZE; }
 
@@ -754,6 +846,8 @@ static int global_get(unsigned i)
     if (i >= CTL_G_PED_MODE && i <= CTL_G_PED_XPS) return pedal_get(i);
     uint8_t b = active[g_off[i]];
     switch (i) {
+    case CTL_G_DUAL: return !!(b & SMK_DUAL_ON);
+    case CTL_G_DUALCH: return b & SMK_DUAL_SET ? b & 0x0F : SMK_DUAL_DEFAULT_CH;
     case CTL_G_KEYCH: return b & 0x0F;
     case CTL_G_VFIX: return b ? b & 0x7F : 100;
     case CTL_G_OCT: case CTL_G_TRANSP: return (int8_t)b;
@@ -852,12 +946,45 @@ SMK_SIZE static void pedal_edit(int delta)
 }
 
 /* Knob no menu: muda o item escolhido. Vale na hora (o mapper e o arp leem o preset ativo). */
+/* Muda as teclas (canal ou dual) sem deixar nota nem sustain preso no canal antigo. */
+SMK_SIZE static void keys_edit(unsigned off, uint8_t raw)
+{
+    int moves = pedal_get(CTL_G_PED_CH) == CTL_PCH_KEYS;        /* o pedal muda de canal junto */
+    ctl_arp_silence(&arp);
+    ctl_map_keys_off(&map);
+    if (moves) ctl_map_pedal_release(&map);
+    if (off == SMK_P_KEY_CH) ctl_map_release_toggles(&map);
+    active[off] = raw;
+    ctl_map_keys_sync(&map);
+    if (moves) ctl_map_pedal_apply(&map);
+}
+
+/* Itens da seção PRESET (dual): mudam o preset aberto, que é gravado ao fechar o menu. */
+SMK_SIZE static void dual_edit(int delta)
+{
+    uint8_t b = active[SMK_P_DUAL], ch = (uint8_t)global_get(CTL_G_DUALCH);
+    if (global_sel == CTL_G_DUAL) {
+        if ((delta > 0) == !!(b & SMK_DUAL_ON)) return;
+        b = (uint8_t)((b ^ SMK_DUAL_ON) & SMK_DUAL_ON);
+    } else {
+        int v = ch_step(ch, delta, (int)(active[SMK_P_KEY_CH] & 0x0F));   /* o canal das teclas não serve para o dual */
+        if (v == ch) return;
+        b &= SMK_DUAL_ON;
+        ch = (uint8_t)v;
+    }
+    keys_edit(SMK_P_DUAL, (uint8_t)(b | SMK_DUAL_SET | ch));
+    smk_preset_seal(active);
+    preset_dirty = 1;
+    dual_changed();
+}
+
 SMK_SIZE static void global_edit(int delta)
 {
+    if (global_sel >= CTL_G_DUAL) { dual_edit(delta); return; }
     if (global_sel >= CTL_G_PED_MODE && global_sel <= CTL_G_PED_XPS) { pedal_edit(delta); return; }
     if (global_sel == CTL_G_CAL || cal_state) { cal_step(); return; }   /* calibração: o knob avança as etapas */
     if (global_sel == CTL_G_ARP_GATE) delta *= 5;
-    int v = global_get(global_sel) + delta;
+    int v = global_sel == CTL_G_KEYCH ? ch_step(global_get(CTL_G_KEYCH), delta, -1) : global_get(global_sel) + delta;
     if (v < g_min[global_sel]) v = g_min[global_sel];
     if (v > g_max[global_sel]) v = g_max[global_sel];
     if (v == global_get(global_sel)) return;
@@ -871,11 +998,8 @@ SMK_SIZE static void global_edit(int delta)
     int raw = v;
     if (global_sel == CTL_G_ARP_DIV) raw = (v + 3) % CTL_ARP_DIVS;   /* byte 0 = 1/16 */
     else if (global_sel == CTL_G_ARP_OCT) raw = v - 1;
-    int moves = global_sel == CTL_G_KEYCH && pedal_get(CTL_G_PED_CH) == CTL_PCH_KEYS;   /* o pedal muda de canal junto */
-    if (moves) ctl_map_pedal_release(&map);
-    if (global_sel == CTL_G_KEYCH) ctl_map_release_toggles(&map);
-    active[g_off[global_sel]] = (uint8_t)raw;
-    if (moves) ctl_map_pedal_apply(&map);
+    if (global_sel == CTL_G_KEYCH) { keys_edit(SMK_P_KEY_CH, (uint8_t)raw); dual_changed(); }
+    else active[g_off[global_sel]] = (uint8_t)raw;
     arp_load();
     glob_edited();
     touch();
@@ -886,11 +1010,13 @@ SMK_SIZE static void global_toggle(void)
 {
     if (cal_state) { cal_state = 0; ctl_map_pedal_apply(&map); action("CALIB CANCELADA", -1); touch(); return; }   /* fica no menu */
     global_open = !global_open;
+    if (global_open) help_page = 0;
     if (!global_open && cfg_dirty) { cfg_dirty = 0; cfg_save = 1; }
+    if (!global_open && preset_dirty) { preset_dirty = 0; preset_save = 1; }
     if (global_open) { global_sel = 0; action("CONFIGURACOES", -1); }
-    else if (!global_dirty && cfg_save) action("SALVANDO", -1);
-    else if (!global_dirty) action("CONFIG SEM MUDANCA", -1);
-    else global_save = 1;
+    else if (!global_dirty && !preset_save && cfg_save) action("SALVANDO", -1);
+    else if (!global_dirty && !preset_save) action("CONFIG SEM MUDANCA", -1);
+    else global_save = global_dirty;
     touch();
 }
 
@@ -901,7 +1027,7 @@ SMK_SIZE void ctl_init(void)
     glob.magic = 0;
     global_open = global_dirty = global_save = 0;
     ctl_map_init(&map, active, out_midi, 0);
-    ctl_arp_init(&arp, out_midi, 0);
+    ctl_arp_init(&arp, arp_out, 0);
     arp_load();
     memset(arp_key_note, 0xFF, sizeof arp_key_note);
     current = 0x7F;
@@ -940,7 +1066,9 @@ SMK_SIZE static void bt_run(uint32_t now)
     if (bt_pending && fm1_bluetooth_configure(ctl_bt_features()) != -2) bt_pending = 0;
     if (bt_lost) {
         uint8_t off[3] = { (uint8_t)(0xB0 | ctl_map_key_ch(&map)), 123, 0 };
+        int d = ctl_map_dual_ch(&map);
         if (!bt_on || fm1_midi_send_port(FM1_MIDI_BLE, off, 3) != -2) bt_lost = 0;
+        if (!bt_lost && bt_on && d >= 0) { off[0] = (uint8_t)(0xB0 | d); (void)fm1_midi_send_port(FM1_MIDI_BLE, off, 3); }
     }
     if (now - bt_checked < 250u) return;
     bt_checked = now;
@@ -988,11 +1116,19 @@ SMK_SIZE void ctl_poll(void)
         cfg_save = 0;
         if (!global_save) action(device_store() ? "ERRO AO SALVAR" : "CONFIG SALVA", -1);   /* senão vai junto, logo abaixo */
     }
-    if (global_save) {
-        global_save = 0;
-        if (glob_store() == SMK_ERR_OK) { global_dirty = 0; action("CONFIG SALVA", -1); }
-        else action("ERRO AO SALVAR", -1);
+    if (global_save || preset_save) {
+        int err;
+        smk_preset_seal(active);
+        if (preset_save && current < SMK_PRESET_SLOTS) {          /* o slot 0 leva os ajustes do aparelho junto */
+            err = flash_store(current, active);
+            if (!err && global_save && current) err = device_store();
+        } else err = glob_store();                                /* padrão só na RAM: vira o preset 1, com o dual */
+        if (!err) global_dirty = 0;
+        global_save = preset_save = 0;
+        action(err ? "ERRO AO SALVAR" : "CONFIG SALVA", -1);
     }
+    if (dual_q_part != 0xFF && learn_pad_pending == 0xFF && now - dual_q_since > LEARN_TIMEOUT_MS) dual_q_part = 0xFF;   /* XPS não respondeu */
+    if (dual_want && dual_q_part == 0xFF && learn_pad_pending == 0xFF && !rx.length) { dual_want = 0; dual_request(); }
     if (learn_pad_pending != 0xFF && !rx.length && now - learn_since > LEARN_TIMEOUT_MS) learn_finish(0);
     if (tx.length) {
         int r = fm1_midi_send_port(tx.port, tx.bytes, tx.length);
@@ -1005,7 +1141,10 @@ SMK_SIZE void ctl_poll(void)
     const uint8_t *pl;
     size_t plen;
     if (rx_from_xps) {
-        if (is_part_reply(rx.bytes, n)) learn_finish(rx.bytes);
+        if (is_part_reply(rx.bytes, n)) {
+            if (learn_pad_pending != 0xFF) learn_finish(rx.bytes);
+            else { dual_q_part = 0xFF; dual_tone_set(rx.bytes[11 + 2], rx.bytes[11 + 3], rx.bytes[11 + 4]); }
+        }
         rx_from_xps = 0;
     } else if (!smk_frame_parse(rx.bytes, n, &cmd, &pl, &plen)) {
         handle(cmd, pl, plen);
@@ -1129,6 +1268,16 @@ SMK_SIZE int ctl_control_event(unsigned kind, unsigned id, int value)
                 }
         }
         if (!value) return 1;
+        if (id == BTN_PATCH && !global_open) {                /* ajuda: abre na 1ª página, fecha */
+            help_page = help_page ? 0 : 1;
+            touch();
+            return 1;
+        }
+        if (help_page && (id == BTN_PREV || id == BTN_NEXT)) {
+            help_page = (uint8_t)((help_page - 1u + (id == BTN_NEXT ? 1u : CTL_HELP_PAGES - 1u)) % CTL_HELP_PAGES + 1u);
+            touch();
+            return 1;
+        }
         if (global_open && cal_state && (id == BTN_PREV || id == BTN_NEXT)) return 1;
         if (global_open && (id == BTN_PREV || id == BTN_NEXT)) {
             global_sel = (uint8_t)((global_sel + (id == BTN_NEXT ? 1 : CTL_GLOBAL_ITEMS - 1)) % CTL_GLOBAL_ITEMS);
@@ -1267,7 +1416,40 @@ SMK_SIZE void ctl_midi_in(unsigned source, const uint8_t *m, size_t n)
     } else if (st == 0xC0) {
         cap_msb = pend_msb; cap_lsb = pend_lsb; cap_pc = m[1];
         cap_ok = 1;
+        if (view.dual_part && (m[0] & 0x0F) == view.dual_part - 1u) { dual_want = 1; fm1_control_request(); }   /* trocaram o tone do dual no XPS */
     }
+}
+
+SMK_SIZE int ctl_help_button(unsigned n, char name[12], char desc[26])
+{
+    static const uint8_t ids[SMK_COUNT_BUTTON] = SMK_BUTTON_IDS;
+    static const char names[SMK_COUNT_BUTTON][12] = { "ARP", "NOTE REPEAT", "SCALE", "CHORD", "", "PARAM", "FX" };
+    if (n >= SMK_COUNT_BUTTON || ids[n] == SMK_BUTTON_NONE) return 0;
+    const uint8_t *s = active + SMK_SLOTS_OFFSET + (SMK_IDX_BUTTON + n) * SMK_SLOT_SIZE;
+    put_str(name, 12, names[n], 12);
+    const char *t = "-";
+    char num[24];
+    switch (s[SMK_S_KIND]) {
+    case SMK_KIND_OFF: t = n == ARP_BUTTON_SLOT ? "ARPEJADOR" : "-"; break;
+    case SMK_KIND_CC: {
+        unsigned cc = s[SMK_S_PARAM];
+        put_str(num, sizeof num, "CC ", 3); put_num(num + 3, (int)cc);
+        for (unsigned i = 0; i < sizeof cc_names / sizeof *cc_names; ++i) if (cc_names[i].cc == cc) put_str(num, sizeof num, cc_names[i].name, 11);
+        if (cc == 64) put_str(num, sizeof num, "SUSTAIN", 8);
+        else if (cc == 65) put_str(num, sizeof num, "PORTAMENTO", 11);
+        else if (cc == 123) put_str(num, sizeof num, "PANICO", 7);
+        if (s[SMK_S_MODE] == SMK_MODE_TOGGLE) { size_t l = strlen(num); put_str(num + l, sizeof num - l, " LIGA/DESL", 11); }
+        t = num;
+        break;
+    }
+    case SMK_KIND_NOTE: put_str(num, sizeof num, "NOTA ", 5); put_num(num + 5, s[SMK_S_PARAM]); t = num; break;
+    case SMK_KIND_PROGRAM: t = "TROCA DE TONE"; break;
+    case SMK_KIND_PITCHBEND: t = "PITCH BEND"; break;
+    case SMK_KIND_CHAN_PRESSURE: t = "PRESSAO"; break;
+    default: t = "SYSEX"; break;
+    }
+    put_str(desc, 26, t, 26);
+    return 1;
 }
 
 SMK_SIZE void ctl_view_get(struct ctl_view *v)
@@ -1287,6 +1469,7 @@ SMK_SIZE void ctl_view_get(struct ctl_view *v)
     v->clock_ext = clk_seen && fm1_millis() - clk_last_ms < 500u;
     v->bpm = (uint16_t)((2500000u + clk_tick_us / 2u) / clk_tick_us);
     v->gsel = global_sel;
+    v->help = help_page;
     for (unsigned i = 0; i < CTL_GLOBAL_ITEMS; ++i) v->gval[i] = (int8_t)global_get(i);
     v->version = view.version * 64u + (v->knob_bank | v->fader_bank << 1 | v->pad_bank << 2 |
                  (unsigned)(v->octave + 3) << 3);

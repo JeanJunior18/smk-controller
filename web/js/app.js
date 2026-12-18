@@ -53,9 +53,11 @@ function minimalPreset() {
   Object.assign(slots[IDX.MOD], { kind: K.CC, param: 1 });
   Object.assign(slots[IDX.PEDAL], { kind: K.CC, param: 64, mode: M.MOMENTARY });
   return { flags: C.PRESET_FLAG.CH_FOLLOW, name: 'MINIMO', key_ch: 0, vel_curve: 0, vel_fixed: 100, octave: 0, transpose: 0,
-    arp_mode: 0, arp_div: 0, arp_oct: 0, arp_gate: 0, slots };
+    arp_mode: 0, arp_div: 0, arp_oct: 0, arp_gate: 0, dual: 0, slots };
 }
 const factoryPreset = () => decodeBytes(C.DEFAULT_PRESET);
+/** Canais que o SMK oferece (1-7 e 10, as partes do XPS). Um canal antigo fora da lista continua aparecendo até ser trocado. */
+const channelList = cur => (C.CH_ALLOWED.includes(cur) ? C.CH_ALLOWED : [...C.CH_ALLOWED, cur].sort((a, b) => a - b));
 const clone = o => structuredClone(o);
 /** Lê o slot da memória do SMK agora. A cópia do site pode ser de antes de um learn. */
 async function freshSlot(i, progress) {
@@ -394,8 +396,24 @@ const editor = {
       h('label', { class: 'wide' }, 'Nome',
         h('input', { value: p.name, maxlength: C.NAME_MAX, onchange: e => { p.name = e.target.value.toUpperCase().replace(/[^\x20-\x7E]/g, '').slice(0, C.NAME_MAX); e.target.value = p.name; } })),
       h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: !!(p.flags & 1), onchange: e => { p.flags = e.target.checked ? p.flags | 1 : p.flags & ~1; } }), 'Abrir este preset ao ligar o SMK'),
+      ...this.dualFields(p),
     );
     this.renderSettings();
+  },
+
+  /** Dual do preset: as teclas tocam também em outra parte (byte dual: bit 7 ligado, bit 6 canal escolhido, bits 0-3 canal). */
+  dualFields(p) {
+    const ch = (p.dual ?? 0) & C.DUAL_SET ? p.dual & 15 : C.DUAL_DEFAULT_CH, on = !!((p.dual ?? 0) & C.DUAL_ON);
+    const set = (o, c) => { p.dual = (o ? C.DUAL_ON : 0) | C.DUAL_SET | c; this.renderHeader(); };
+    const key = settings.data ? settings.data.key_ch & 15 : -1;
+    const list = channelList(ch);
+    return [
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: on, onchange: e => set(e.target.checked, ch) }), 'Dual: as teclas tocam também em outra parte'),
+      h('label', {}, 'Parte do dual',
+        h('select', { disabled: !on, onchange: e => set(on, list[Number(e.target.value)]) },
+          list.map((c, i) => h('option', { value: i, selected: c === ch }, `Parte ${c + 1}${c === key ? ' (= teclas: desliga o dual)' : ''}`)))),
+      on ? h('p', { class: 'wide' }, 'Teclas, pitch, modulação, sustain e arpejo vão para as duas partes. Pads, knobs e o learn ficam na parte das teclas. Precisa da firmware 0.11.0.') : null,
+    ].filter(Boolean);
   },
 
   /** Configurações do SMK: as mesmas em todos os presets. */
@@ -409,7 +427,8 @@ const editor = {
     const pedal = { sus: 'SUS', exp: 'EXP', other: p.pedal.kind === K.OFF ? 'desligado' : 'outra função' }[pedalMode(p.pedal)];
     f.replaceChildren(...[
       rig.info && !settings.supported ? h('p', { class: 'wide' }, 'Para mudar por aqui, atualize o SMK para a 0.10.0. Na firmware atual, use o menu GLOBAL.') : null,
-      choose('Canal das teclas', Array.from({ length: 16 }, (_, i) => `Canal ${i + 1}${PARTS.includes(i + 1) ? ' (parte ' + (i + 1) + ')' : ''}`), () => p.key_ch & 15, v => { p.key_ch = v; }),
+      (list => choose('Canal das teclas', list.map(c => `Canal ${c + 1} (parte ${c + 1})`), () => list.indexOf(p.key_ch & 15),
+        v => { p.key_ch = list[v]; }))(channelList(p.key_ch & 15)),
       choose('Velocity', CURVES, () => Math.min(p.vel_curve, 3), v => { p.vel_curve = v; this.renderSettings(); }),
       p.vel_curve === 3 ? num('Velocity fixa', 'vel_fixed', 1, 127) : null,
       num('Oitava', 'octave', -3, 3), num('Transpose', 'transpose', -12, 12),

@@ -559,7 +559,7 @@ int main(void)
     { static uint8_t before[SMK_PRESET_SIZE];
       const uint8_t *s0 = flash + CTL_FIRST_SECTOR * 4096;
       memcpy(before, s0, sizeof before);
-      PRESS(10); PRESS(2);
+      PRESS(10); PRESS(2); PRESS(2); PRESS(2);                       /* < dá a volta: DUAL CANAL, DUAL, CALIB RODAS */
       ctl_view_get(&v);
       CHECK(v.gsel == CTL_G_CAL && v.gval[CTL_G_CAL] == 0, "calib: item no menu (AUTO)");
       ctl_control_event(SMK37_ENCODER, 0, 1);
@@ -583,7 +583,7 @@ int main(void)
       ctl_init(); ctl_poll();
       WHEEL(0, 330); WHEEL(0, 560); CHECK(usb_n == 3 && usb[2] == 127, "calib: carregada no boot");
       /* calibração inválida (curso curto) é recusada */
-      PRESS(10); PRESS(2); ctl_control_event(SMK37_ENCODER, 0, 1); ctl_control_event(SMK37_ENCODER, 0, 1);
+      PRESS(10); PRESS(2); PRESS(2); PRESS(2); ctl_control_event(SMK37_ENCODER, 0, 1); ctl_control_event(SMK37_ENCODER, 0, 1);
       WHEEL(0, 335); ctl_control_event(SMK37_ENCODER, 0, 1);
       ctl_view_get(&v);
       CHECK(!strcmp(v.action, "CALIBRACAO FALHOU") && v.gval[CTL_G_CAL] == 1, "calib: curso curto recusado, mantém a anterior");
@@ -629,8 +629,8 @@ int main(void)
       CHECK(b.bt == CTL_BT_ON && !strcmp(b.action, "BT DESCONECTADO"), "bt: desconexão na tela");
       PRESS(11); ctl_poll(); now_ms += 300; ctl_poll(); ctl_view_get(&b);
       CHECK(bt_last == 0 && b.bt == 0 && !(ctl_led_mask() & (1u << 11)) && !strcmp(b.action, "BLUETOOTH OFF"), "bt: desliga");
-      /* menu: BT AO LIGAR é o penúltimo item */
-      PRESS(10); PRESS(2); PRESS(2); ctl_view_get(&b);
+      /* menu: BT AO LIGAR vem antes da calibração e dos 2 itens do dual */
+      PRESS(10); PRESS(2); PRESS(2); PRESS(2); PRESS(2); ctl_view_get(&b);
       CHECK(b.gsel == CTL_G_BT && b.gval[CTL_G_BT] == 0, "bt: item no menu, OFF");
       ctl_control_event(SMK37_ENCODER, 0, 1); PRESS(10); ctl_poll(); ctl_view_get(&b);
       CHECK(!strcmp(b.action, "CONFIG SALVA") && b.gval[CTL_G_BT] == 1 && bt_last == 0, "bt: salva sem ligar agora");
@@ -640,7 +640,7 @@ int main(void)
       memcpy(p, smk_default_preset, sizeof p); p[SMK_P_FLAGS] = 0; smk_preset_seal(p);
       write_preset(0, p, 1); ctl_init(); ctl_poll(); ctl_view_get(&b);
       CHECK(bt_last == FM1_BT_MIDI && b.gval[CTL_G_CAL] == 1, "bt: ajuste sobrevive a gravar o slot 0");
-      PRESS(10); PRESS(2); PRESS(2); ctl_control_event(SMK37_ENCODER, 0, -1); PRESS(10); ctl_poll();
+      PRESS(10); PRESS(2); PRESS(2); PRESS(2); PRESS(2); ctl_control_event(SMK37_ENCODER, 0, -1); PRESS(10); ctl_poll();
       ctl_init(); ctl_poll();
       CHECK(bt_last == 0, "bt: OFF no menu, boot desligado");
     }
@@ -789,6 +789,77 @@ int main(void)
     ctl_init(); ctl_poll();
     clear(); ctl_control_event(SMK37_ENCODER, 0, 1);
     CHECK(usb_n == 3 && usb[1] == 22, "boot carrega preset BOOT");
+
+    /* Dual (0.11.0): menu com os canais 1-7 e 10, teclas em duas partes, gravado no preset, ajuda no PATCH */
+    { uint8_t d[SMK_PRESET_SIZE]; struct ctl_view b;
+      for (unsigned k = 0; k < SMK_PRESET_SLOTS; ++k) fm1_flash_erase((CTL_FIRST_SECTOR + k) * 4096);
+      memcpy(d, smk_default_preset, sizeof d); d[SMK_P_FLAGS] = 0; smk_preset_seal(d);
+      write_preset(0, d, 1); write_preset(1, d, 1);
+      ctl_init(); ctl_poll(); now_ms += 1000; ctl_poll();
+      /* canal das teclas: só 1-7 e 10 */
+      PRESS(10); ctl_view_get(&b);
+      CHECK(b.gsel == CTL_G_KEYCH && b.gval[CTL_G_KEYCH] == 6, "canais: menu abre no canal das teclas (7)");
+      KNOB(1); ctl_view_get(&b); CHECK(b.gval[CTL_G_KEYCH] == 9, "canais: depois do 7 vem o 10");
+      KNOB(1); ctl_view_get(&b); CHECK(b.gval[CTL_G_KEYCH] == 9, "canais: 10 é o último");
+      KNOB(-1); ctl_view_get(&b); CHECK(b.gval[CTL_G_KEYCH] == 6, "canais: do 10 volta ao 7");
+      /* seção PRESET: < a partir do canal das teclas */
+      PRESS(2); ctl_view_get(&b); CHECK(b.gsel == CTL_G_DUALCH && b.gval[CTL_G_DUALCH] == SMK_DUAL_DEFAULT_CH, "dual: canal padrão 5");
+      PRESS(2); ctl_view_get(&b); CHECK(b.gsel == CTL_G_DUAL && b.gval[CTL_G_DUAL] == 0 && b.dual_part == 0, "dual: começa desligado");
+      KNOB(1); ctl_view_get(&b); CHECK(b.gval[CTL_G_DUAL] == 1 && b.dual_part == 5, "dual: liga na parte 5");
+      PRESS(3); KNOB(1); KNOB(1); ctl_view_get(&b); CHECK(b.gval[CTL_G_DUALCH] == 9 && b.dual_part == 10, "dual: pula o canal das teclas (6 -> 10)");
+      KNOB(-2); ctl_view_get(&b); CHECK(b.gval[CTL_G_DUALCH] == 4, "dual: volta ao 5 pulando o 7");
+      clear(); PRESS(10); ctl_poll(); ctl_view_get(&b);
+      { const uint8_t *f0 = flash + CTL_FIRST_SECTOR * 4096;
+        CHECK(!strcmp(b.action, "CONFIG SALVA") && f0[SMK_P_DUAL] == (SMK_DUAL_ON | SMK_DUAL_SET | 4) && smk_preset_check(f0, SMK_PRESET_SIZE) == SMK_ERR_OK,
+              "dual: gravado no preset ao fechar o menu");
+        CHECK(flash[(CTL_FIRST_SECTOR + 1) * 4096 + SMK_P_DUAL] == 0, "dual: o outro preset não muda"); }
+      { const uint8_t rq[] = { 0xF0, 0x41, 0x10, 0x01, 0x06, 0x09, 0x11, 0x01, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x50 };
+        int found = 0;
+        for (size_t i = 0; i + sizeof rq <= usb_n; ++i) if (!memcmp(usb + i, rq, sizeof rq)) found = 1;
+        CHECK(found, "dual: pergunta ao XPS o tone da parte 5"); }
+      { uint8_t dt[13 + 0x50] = { 0xF0, 0x41, 0x10, 0x01, 0x06, 0x09, 0x12, 0x01, 0x00, 0x05, 0x00 };
+        dt[11 + 2] = 71; dt[11 + 3] = 67; dt[11 + 4] = 0; dt[sizeof dt - 1] = 0xF7;
+        CHECK(ctl_sysex(dt, sizeof dt) == 1, "dual: resposta do XPS aceita");
+        ctl_poll(); ctl_view_get(&b);
+        CHECK(!strcmp(b.dual_id, "C0001") && !strcmp(b.dual_tone, "C0001"), "dual: tone da parte 5 na tela"); }
+      /* teclas nas duas partes; soltar solta as duas */
+      clear(); ctl_control_event(SMK37_KEY, 0, 100);
+      CHECK(usb_msgs == 2 && usb[0] == 0x96 && usb[3] == 0x94 && usb[1] == usb[4], "dual: tecla toca nas partes 7 e 5");
+      clear(); ctl_control_event(SMK37_KEY, 0, 0);
+      CHECK(usb_msgs == 2 && usb[0] == 0x86 && usb[3] == 0x84, "dual: soltar solta nas duas");
+      /* sustain (PARAM) e modulação seguem as duas; pad de tone só na parte das teclas */
+      clear(); PRESS(13); CHECK(usb_msgs == 2 && usb[0] == 0xB4 && usb[3] == 0xB6 && usb[2] == 127 && usb[5] == 127, "dual: sustain nas duas partes");
+      clear(); PRESS(13); CHECK(usb_msgs == 2 && usb[2] == 0 && usb[5] == 0, "dual: sustain solta nas duas");
+      clear(); ctl_control_event(SMK37_FADER, 5, 200); CHECK(usb_msgs == 2 && usb[0] == 0xB6 && usb[1] == 1 && usb[3] == 0xB4, "dual: modulação nas duas");
+      clear(); ctl_control_event(SMK37_PAD, 0, 100); ctl_control_event(SMK37_PAD, 0, 0);
+      { int other = 0; for (size_t i = 0; i < usb_n; ++i) if ((usb[i] & 0x80) && (usb[i] & 0x0F) != 6) other = 1;
+        CHECK(usb_n && !other, "dual: pad de tone só muda a parte das teclas"); }
+      /* trocar de preset: o outro não tem dual; voltar traz de novo */
+      { const uint8_t s1 = 1, s0_ = 0;
+        cmd(SMK_CMD_SELECT, &s1, 1); ctl_view_get(&b); CHECK(b.dual_part == 0, "dual: preset sem dual");
+        clear(); ctl_control_event(SMK37_KEY, 2, 100); ctl_control_event(SMK37_KEY, 2, 0); CHECK(usb_msgs == 2 && usb[0] == 0x96, "dual: sem dual toca só na parte 7");
+        cmd(SMK_CMD_SELECT, &s0_, 1); ctl_view_get(&b); CHECK(b.dual_part == 5, "dual: volta com o preset"); }
+      /* arpejador: cada nota sai nas duas partes */
+      PRESS(6); clear(); ctl_control_event(SMK37_KEY, 3, 100); ctl_poll();
+      CHECK(usb_msgs >= 2 && usb[0] == 0x96 && usb[3] == 0x94 && usb[1] == usb[4], "dual: arp toca nas duas partes");   /* depois vem o RQ1 do tone do dual */
+      ctl_control_event(SMK37_KEY, 3, 0); PRESS(6); ctl_poll();
+      /* desligar com nota segurada: solta a nota no canal do dual */
+      ctl_control_event(SMK37_KEY, 1, 100);
+      PRESS(10); PRESS(2); PRESS(2); clear(); KNOB(-1); ctl_view_get(&b);
+      CHECK(b.dual_part == 0 && usb_msgs >= 2 && usb[0] == 0x86 && usb[3] == 0x84, "dual: desligar solta as notas nas duas partes");
+      ctl_control_event(SMK37_KEY, 1, 0); PRESS(10); ctl_poll();
+      CHECK(flash[CTL_FIRST_SECTOR * 4096 + SMK_P_DUAL] == (SMK_DUAL_SET | 4), "dual: desligado fica gravado, com o canal");
+      /* ajuda: PATCH abre, < > trocam a página sem trocar o preset, PATCH fecha */
+      PRESS(12); ctl_view_get(&b); CHECK(b.help == 1, "ajuda: PATCH abre");
+      PRESS(3); ctl_view_get(&b); CHECK(b.help == 2 && b.slot == 0, "ajuda: > próxima página, sem trocar preset");
+      PRESS(2); PRESS(2); ctl_view_get(&b); CHECK(b.help == CTL_HELP_PAGES, "ajuda: < dá a volta");
+      PRESS(12); ctl_view_get(&b); CHECK(b.help == 0, "ajuda: PATCH fecha");
+      PRESS(12); PRESS(10); ctl_view_get(&b); CHECK(b.help == 0 && b.global, "ajuda: GLOBAL fecha a ajuda"); PRESS(10); ctl_poll();
+      { char n[12], t[26];
+        CHECK(ctl_help_button(5, n, t) && !strcmp(n, "PARAM") && !strncmp(t, "SUSTAIN", 7), "ajuda: PARAM = sustain");
+        CHECK(ctl_help_button(0, n, t) && !strcmp(t, "ARPEJADOR"), "ajuda: ARP sem slot = arpejador");
+        CHECK(!ctl_help_button(4, n, t), "ajuda: slot reservado fica de fora"); }
+      fm1_flash_erase(CTL_FIRST_SECTOR * 4096); fm1_flash_erase((CTL_FIRST_SECTOR + 1) * 4096); }
 
     /* Frames que não são nossos passam para o app da M-VAVE */
     uint8_t other[] = { 0xF0, 0x7D, 'F', 'M', 2, 0, 0xF7 };

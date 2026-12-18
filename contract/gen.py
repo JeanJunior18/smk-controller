@@ -32,6 +32,7 @@ def gen_c():
                  ("CRC_OFFSET", CRC_OFFSET), ("PRESET_SIZE", PRESET_SIZE), ("N_CHUNKS", N_CHUNKS),
                  ("STEPS_MAX", STEPS_MAX), ("TMPL_MAX", TMPL_MAX), ("NAME_MAX", NAME_MAX),
                  ("CH_KEY", "0x%02X" % CH_KEY), ("CH_LEGACY", CH_LEGACY), ("NO_BANK", "0x%02X" % NO_BANK), ("BUTTON_NONE", "0x%02X" % BUTTON_NONE),
+                 ("DUAL_ON", "0x%02X" % DUAL_ON), ("DUAL_SET", "0x%02X" % DUAL_SET), ("DUAL_DEFAULT_CH", DUAL_DEFAULT_CH),
                  ("MASK_NSTEPS", MASK_NSTEPS), ("PEDAL_ALL", "0x%04X" % PEDAL_ALL), ("PEDAL_EXP_CC", PEDAL_EXP_CC), ("PEDAL_CAL_MIN", PEDAL_CAL_MIN),
                  ("GLOBALS_HDR", GLOBALS_HDR), ("GLOBALS_HDR_LEN", GLOBALS_HDR_LEN), ("GLOBALS_SIZE", GLOBALS_SIZE),
                  ("EVENT_BUTTON_BASE", "0x%02X" % EVENT_BUTTON_BASE), ("EVENT_KEY", "0x%02X" % EVENT_KEY)]:
@@ -46,6 +47,9 @@ def gen_c():
     base = 0
     for name, count in CONTROLS:
         d("SMK_IDX_" + name, base); d("SMK_COUNT_" + name, count); base += count
+    L.append("/* Canais oferecidos no menu (0-based) */")
+    L.append("#define SMK_CH_ALLOWED { %s }" % ", ".join(str(c) for c in CH_ALLOWED))
+    d("SMK_CH_ALLOWED_N", len(CH_ALLOWED))
     L.append("/* Botões físicos que são slots BUTTON (na ordem dos slots) */")
     L.append("#define SMK_BUTTON_IDS { %s }" % ", ".join(str(i) for i in BUTTON_IDS))
     L.append("\n/* Offsets dentro do slot */")
@@ -91,6 +95,7 @@ def gen_js(preset_bytes):
                SLOTS_OFFSET=SLOTS_OFFSET, CRC_OFFSET=CRC_OFFSET, PRESET_SIZE=PRESET_SIZE,
                N_CHUNKS=N_CHUNKS, STEPS_MAX=STEPS_MAX, TMPL_MAX=TMPL_MAX, NAME_MAX=NAME_MAX,
                CH_KEY=CH_KEY, CH_LEGACY=CH_LEGACY, NO_BANK=NO_BANK, EVENT_BUTTON_BASE=EVENT_BUTTON_BASE, EVENT_KEY=EVENT_KEY, MAGIC=list(MAGIC),
+               DUAL_ON=DUAL_ON, DUAL_SET=DUAL_SET, DUAL_DEFAULT_CH=DUAL_DEFAULT_CH, CH_ALLOWED=CH_ALLOWED,
                MASK_NSTEPS=MASK_NSTEPS, PEDAL_ALL=PEDAL_ALL, PEDAL_EXP_CC=PEDAL_EXP_CC, PEDAL_EXP_BAD=PEDAL_EXP_BAD, PEDAL_CAL_MIN=PEDAL_CAL_MIN,
                GLOBALS_HDR=GLOBALS_HDR, GLOBALS_HDR_LEN=GLOBALS_HDR_LEN, GLOBALS_SIZE=GLOBALS_SIZE,
                CMD=CMD, ERR=ERR, KIND=KIND, MODE=MODE, FLAG=FLAG, PRESET_FLAG=PRESET_FLAG, VEL_CURVE=VEL_CURVE,

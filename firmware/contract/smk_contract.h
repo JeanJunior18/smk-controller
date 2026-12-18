@@ -24,6 +24,9 @@
 #define SMK_CH_LEGACY                6
 #define SMK_NO_BANK                  0x80
 #define SMK_BUTTON_NONE              0xFF
+#define SMK_DUAL_ON                  0x80
+#define SMK_DUAL_SET                 0x40
+#define SMK_DUAL_DEFAULT_CH          4
 #define SMK_MASK_NSTEPS              2
 #define SMK_PEDAL_ALL                0x027F
 #define SMK_PEDAL_EXP_CC             11
@@ -127,6 +130,9 @@ enum {
 #define SMK_COUNT_PAD_PRESSURE       1
 #define SMK_IDX_BUTTON               60
 #define SMK_COUNT_BUTTON             7
+/* Canais oferecidos no menu (0-based) */
+#define SMK_CH_ALLOWED { 0, 1, 2, 3, 4, 5, 6, 9 }
+#define SMK_CH_ALLOWED_N             8
 /* Botões físicos que são slots BUTTON (na ordem dos slots) */
 #define SMK_BUTTON_IDS { 6, 7, 8, 9, 255, 13, 14 }
 
@@ -162,5 +168,6 @@ enum {
 #define SMK_P_ARP_DIV                28
 #define SMK_P_ARP_OCT                29
 #define SMK_P_ARP_GATE               30
+#define SMK_P_DUAL                   31
 
 #endif
