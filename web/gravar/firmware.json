@@ -1,7 +1,7 @@
 {
-    "version":  "0.10.1",
+    "version":  "0.11.0",
     "model":  "pro",
-    "notes":  "SUS DO XPS agora é só liga/desliga e vale para as teclas, sem depender do pedal do SMK.",
-    "source":  "smk-controller-0.10.1-fonte.zip",
-    "commit":  "1f6294170c6f1ef6890c00d2dacd094c8d17dcb6"
+    "notes":  "Tela ao vivo nova, ajuda no PATCH, dual por preset e canais 1-7 e 10.",
+    "source":  "smk-controller-0.11.0-fonte.zip",
+    "commit":  "3052f694a4a4907087cecc29e56a2335277d2ea3"
 }
