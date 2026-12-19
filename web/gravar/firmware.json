@@ -1,7 +1,7 @@
 {
-    "version":  "0.11.0",
+    "version":  "0.11.3",
     "model":  "pro",
-    "notes":  "Tela ao vivo nova, ajuda no PATCH, dual por preset e canais 1-7 e 10.",
-    "source":  "smk-controller-0.11.0-fonte.zip",
-    "commit":  "3052f694a4a4907087cecc29e56a2335277d2ea3"
+    "notes":  "BPM estavel, arpejador sem engasgos ao tocar ou usar o pedal no XPS e versao do AsherOS na ajuda.",
+    "source":  "smk-controller-0.11.3-fonte.zip",
+    "commit":  "94627e42e816f3ed823c947d9d907ad2efa684bd"
 }
