@@ -121,3 +121,115 @@ SMK_SIZE void ctl_arp_set_hold(struct ctl_arp *a, int hold)
     a->hold = (uint8_t)!!hold;
     if (!hold && !a->down) clear(a);
 }
+
+/* ---------- relógio ---------- */
+SMK_SIZE void ctl_clock_init(struct ctl_clock *c)
+{
+    memset(c, 0, sizeof *c);
+    c->tick_us = 20833u;                          /* 120 BPM */
+    c->bpm = 120;
+}
+
+/* Duração típica de um pulso, dos últimos n intervalos de 8 pulsos. Um pulso perdido soma um pulso inteiro a 8
+ * intervalos seguidos: eles são trazidos de volta para perto da referência, e a média usa só a metade do meio.
+ * ref = duração conhecida, ou 0 para tirar a referência dos intervalos mais curtos (os que não têm perda). */
+SMK_SIZE static uint32_t typical(const struct ctl_clock *c, unsigned n, uint32_t ref)
+{
+    int32_t v[CTL_CLOCK_SPANS];
+    for (unsigned pass = ref ? 1 : 0; ; ++pass) {
+        for (unsigned i = 0; i < n; ++i) {
+            int32_t x = c->span[(c->span_w - 1u - i) % CTL_CLOCK_SPANS] * 1000;
+            if (pass) {
+                int32_t r = (int32_t)ref, d = x - 8 * r;
+                x -= (d + (d > 0 ? r / 2 : -r / 2)) / r * r;
+            }
+            unsigned j = i;
+            for (; j && v[j - 1] > x; --j) v[j] = v[j - 1];
+            v[j] = x;
+        }
+        unsigned a = pass ? n / 4 : n / 8, b = pass ? n - n / 4 : n / 2;
+        if (b <= a) b = a + 1;
+        int32_t sum = 0;
+        for (unsigned i = a; i < b; ++i) sum += v[i];
+        ref = (uint32_t)sum / ((b - a) * 8u);
+        ref = ref < 5000u ? 5000u : ref > 125000u ? 125000u : ref;   /* 20..500 BPM */
+        if (pass) return ref;
+    }
+}
+
+SMK_SIZE void ctl_clock_pulse(struct ctl_clock *c, uint32_t at_ms)
+{
+    uint32_t at = at_ms * 1000u;
+    c->count++;
+    if (!c->seen || at_ms - c->last_ms > 250u) {  /* começou ou voltou depois de uma pausa */
+        c->seen = 1; c->acq = c->late = 0;
+        c->nspan = 0;
+        c->phase_us = at;
+        c->last_ms = c->at[0] = at_ms;
+        if ((int32_t)(c->done - c->count) >= 0) c->done = c->count - 1u;
+        return;
+    }
+    c->last_ms = at_ms;
+    if (c->acq < CTL_CLOCK_LOCK) {                /* aquisição: toca com os pulsos até ter intervalos bastantes */
+        c->acq++;
+        if (c->acq >= 8) {
+            uint32_t d = at_ms - c->at[c->acq % 8u];
+            c->span[c->span_w++ % CTL_CLOCK_SPANS] = (uint16_t)d;
+            c->tick_us = typical(c, ++c->nspan, 0);
+        }
+        c->at[c->acq % 8u] = at_ms;
+        c->phase_us = at;
+        c->at_i = c->acq;
+        if (c->acq < CTL_CLOCK_LOCK) return;
+        c->avg64 = c->tick_us * 64u;
+    } else {
+        c->at_i = (uint8_t)((c->at_i + 1u) % 8u);
+        c->span[c->span_w++ % CTL_CLOCK_SPANS] = (uint16_t)(at_ms - c->at[c->at_i]);
+        if (c->nspan < CTL_CLOCK_SPANS) c->nspan++;
+        c->at[c->at_i] = at_ms;
+        int32_t tick = (int32_t)c->tick_us, err = (int32_t)(at - c->phase_us) - tick;
+        c->phase_us += c->tick_us;
+        if (err > tick / 2 || err < -tick / 2) {
+            /* Muito fora: segue no próprio ritmo. Se não voltar em 24 pulsos, ou o andamento mudou (passa para o novo e
+             * mantém a conta de pulsos, para continuar junto com o XPS) ou pulsos se perderam (acerta a conta). */
+            c->late++;
+            if (c->late == 5 || c->late == 21 || err < c->err_lo) c->err_lo = err;   /* menor desvio: ignora atrasos soltos */
+            if (c->late == 8) c->err_mid = c->err_lo;
+            if (c->late < 24) return;
+            c->late = 0;
+            /* Andamento novo: o desvio cresce a cada pulso, ou os intervalos saem do tempo atual mesmo descontadas as perdas. */
+            int32_t off = (int32_t)typical(c, 16, c->tick_us) - tick, grow = c->err_lo - c->err_mid;
+            int32_t k = (c->err_lo + (c->err_lo > 0 ? tick / 2 : -tick / 2)) / tick;
+            if (off > tick / 25 || off < -tick / 25 || grow > tick * 13 / 10 || grow < -tick * 13 / 10) {
+                c->tick_us = typical(c, 16, 0);
+                c->avg64 = c->tick_us * 64u;
+                c->phase_us = at;
+                c->nspan = 16;                    /* os mais antigos são do andamento anterior */
+            } else {
+                c->count += (uint32_t)k;
+                c->phase_us += (uint32_t)(k * tick);
+            }
+        } else {
+            c->late = 0;
+            c->phase_us += (uint32_t)(err / 8);
+            int32_t off = (int32_t)typical(c, c->nspan, c->tick_us) - tick;
+            c->tick_us += (uint32_t)(off / 16);   /* o desvio só corrige a posição: a média dele cai junto com as perdas */
+            c->avg64 += (uint32_t)((int32_t)(c->tick_us * 64u - c->avg64) / (c->tick_us < 12000u ? 128 : c->tick_us < 15000u ? 64 : 32));
+        }
+    }
+    /* A tela só muda quando o andamento sai de verdade do número mostrado (cada mudança redesenha o topo). */
+    uint32_t t = c->avg64 / 64u, b10 = (25000000u + t / 2u) / t, shown = c->bpm * 10u, gap = shown > 2000u ? 13u : 7u;
+    if (b10 > shown + gap || b10 + gap < shown) c->bpm = (uint16_t)((b10 + 5u) / 10u);
+}
+
+SMK_SIZE int ctl_clock_due(struct ctl_clock *c, uint32_t now_ms)
+{
+    int32_t ahead = (int32_t)(c->done - c->count);                /* < 0: pulsos recebidos e ainda não tocados */
+    if (ahead >= 0 && (uint32_t)ahead * c->tick_us >= CTL_CLOCK_AHEAD_US) return 0;
+    if (ahead >= -1 && c->acq >= CTL_CLOCK_LOCK) {
+        uint32_t at = c->phase_us + (uint32_t)(ahead + 1) * c->tick_us;
+        if ((int32_t)(now_ms * 1000u + 500u - at) < 0) return 0;
+    } else if (ahead >= 0) return 0;
+    c->done++;
+    return 1;
+}

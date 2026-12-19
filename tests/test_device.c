@@ -538,6 +538,63 @@ int main(void)
       ctl_control_event(SMK37_KEY, 0, 0);
 #undef CLOCK
     }
+    /* Clock com tremor, poll a cada 1 ms. 0: atraso até 6 ms e buraco de 30 ms a cada 50 pulsos (chegam colados).
+     * 1 (XPS ocupado): também some 1 pulso a cada 37 e o buraco é de 60 ms. */
+    { static const uint8_t f8 = 0xF8;
+      static const uint16_t bpms[] = { 60, 97, 120, 121, 174, 240 };
+      now_ms += 3000; ctl_poll();
+      if (!(ctl_view_get(&v), v.arp_on)) PRESS(6);
+      ctl_control_event(SMK37_KEY, 0, 100); ctl_poll();
+      for (unsigned sc = 0; sc < 2; ++sc) for (unsigned b = 0; b < sizeof bpms / sizeof *bpms; ++b) {
+          uint32_t rnd = 12345, t0 = now_ms, k = 0, last = 0, changes = 0, gmin = ~0u, gmax = 0, ons = 0, hold = 0;
+          double tick = 2500.0 / bpms[b], next = 0; uint16_t shown = 0;
+          double start = 6000;                                     /* 6 s para prender no andamento novo */
+          while (now_ms - t0 < 40000) {
+              ++now_ms;
+              while (now_ms >= t0 + next && now_ms >= hold) {
+                  if (!sc || k % 37) ctl_midi_in(FM1_MIDI_USB, &f8, 1);
+                  ++k;
+                  rnd = rnd * 1103515245u + 12345u;
+                  next = k * tick + (rnd >> 16) % 7;
+                  if (k % 50 == 0) hold = now_ms + (sc ? 60 : 30);
+              }
+              clear(); ctl_poll(); ctl_view_get(&v);
+              if (now_ms - t0 < start) { shown = v.bpm; last = 0; continue; }
+              if (v.bpm != shown) { ++changes; shown = v.bpm; }
+              for (size_t i = 0; i + 2 < usb_n; i += 3) if ((usb[i] & 0xF0) == 0x90) {
+                  if (last) { uint32_t g = now_ms - last; if (g < gmin) gmin = g; if (g > gmax) gmax = g; ++ons; }
+                  last = now_ms;
+              }
+          }
+          double step = tick * 12;                                 /* 1/8, do menu acima */
+          printf("clock %s %u BPM: tela %u, %u mudancas, passo %.1f ms, medido %u..%u\n", sc ? "com perdas" : "com tremor", bpms[b], shown, changes, step, gmin, gmax);
+          /* Limite conhecido: a 240 BPM o buraco de 60 ms são 6 pulsos; com perdas junto, só se exige não perder a conta. */
+          if (!sc || bpms[b] < 240) {
+          /* Acima de 200 BPM o número pode oscilar 1 de vez em quando; os passos continuam regulares. */
+          CHECK(bpms[b] > 200 ? shown + 1 >= bpms[b] && shown <= bpms[b] + 1 && changes <= 6 : shown == bpms[b] && !changes, "clock: BPM parado na tela apesar do tremor");
+          CHECK(gmin + 4 >= step && gmax <= step + 4, "clock: passos do arp regulares apesar do tremor");
+          }
+          CHECK(ons + 2 >= 34000 / step && ons <= 34000 / step + 2, "clock: arp não ganha nem perde passos");
+      }
+      /* Andamento mudado no XPS no meio do arpejo: a tela acompanha em até 4 s */
+      { static const uint16_t to[] = { 120, 122, 128, 140, 100, 180, 60, 120 };
+        uint32_t pulses = 0, ons = 0;
+        for (unsigned b = 0; b < sizeof to / sizeof *to; ++b) {
+            uint32_t t0 = now_ms, ok = 0; double next = 0;
+            while (now_ms - t0 < 6000) {
+                ++now_ms;
+                while (now_ms >= t0 + next) { ctl_midi_in(FM1_MIDI_USB, &f8, 1); ++pulses; next += 2500.0 / to[b]; }
+                clear(); ctl_poll(); ctl_view_get(&v);
+                for (size_t i = 0; i + 2 < usb_n; i += 3) ons += (usb[i] & 0xF0) == 0x90;
+                if (v.bpm != to[b]) ok = now_ms - t0;
+            }
+            printf("andamento novo %u: tela certa em %u ms\n", to[b], ok);
+            CHECK(ok < 4000, "clock: acompanha mudança de andamento");
+        }
+        printf("andamentos: %u pulsos, %u passos\n", pulses, ons);
+        CHECK(ons + 1 >= pulses / 12 && ons <= pulses / 12 + 1, "clock: continua junto com o XPS depois das mudanças"); }
+      ctl_control_event(SMK37_KEY, 0, 0); PRESS(6); ctl_poll(); clear();
+    }
 
     /* Rodas: chegam cruas (0..639). Sem calibração: repouso = 1ª leitura, curso aprendido. */
 #define WHEEL(w, raw) do { clear(); ctl_control_event(SMK37_FADER, 4 + (w), (raw)); } while (0)
@@ -619,9 +676,9 @@ int main(void)
       clear(); in_port = FM1_MIDI_BLE; cmd(SMK_CMD_IDENTIFY, 0, 0); in_port = FM1_MIDI_USB;
       CHECK(usb_n == 0 && ble_n == 13, "bt: responde por onde o pedido veio");
       { static const uint8_t f8 = 0xF8; uint16_t bpm;
-        for (int i = 0; i < 60; ++i) { now_ms += 20; ctl_midi_in(FM1_MIDI_USB, &f8, 1); }
-        ctl_view_get(&b); bpm = b.bpm;
-        for (int i = 0; i < 20; ++i) { now_ms += 8; ctl_midi_in(FM1_MIDI_BLE, &f8, 1); }
+        for (int i = 0; i < 60; ++i) { now_ms += 20; ctl_midi_in(FM1_MIDI_USB, &f8, 1); ctl_poll(); }
+        ctl_view_get(&b); bpm = b.bpm; CHECK(bpm == 125, "bt: BPM do XPS medido");
+        for (int i = 0; i < 20; ++i) { now_ms += 8; ctl_midi_in(FM1_MIDI_BLE, &f8, 1); ctl_poll(); }
         ctl_view_get(&b); CHECK(b.bpm == bpm, "bt: clock do XPS tem prioridade"); }
       ctl_control_event(SMK37_BUTTON, 0, 1); PRESS(11); ctl_control_event(SMK37_BUTTON, 0, 0); ctl_poll();
       CHECK(forgets == 1 && ctl_bt_features() == FM1_BT_MIDI, "bt: SHIFT+BT apaga pareamentos sem desligar");

@@ -7,7 +7,7 @@
 
 #define CTL_FW_MAJOR 0
 #define CTL_FW_MINOR 11
-#define CTL_FW_PATCH 0
+#define CTL_FW_PATCH 3
 
 /* Setores da flash de usuário usados pelos presets (slots de projeto 7..14). */
 #define CTL_FIRST_SECTOR 7u
@@ -67,6 +67,7 @@ void ctl_view_get(struct ctl_view *v);
 int ctl_help_button(unsigned n, char name[12], char desc[26]);
 
 /* Tela (definidas em ctl_screen.inc, dentro de app/screen.c) */
+void ctl_arp_poll(void);      /* arp entre etapas demoradas do desenho (mesma task do ctl_poll) */
 void ctl_screen_run(void);    /* substitui groove_screen_control */
 void ctl_screen_page(void);   /* substitui draw_page_body */
 

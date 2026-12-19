@@ -38,12 +38,14 @@ static uint8_t help_page;                     /* ajuda no PATCH: 1..CTL_HELP_PAG
 /* Arpejador: segue o MIDI clock do XPS (F8, 24 por semínima). Sem clock há 500 ms, usa o último tempo medido. */
 #define BTN_ARP 6
 #define ARP_BUTTON_SLOT 0                     /* ARP é o 1º de SMK_BUTTON_IDS: se o slot estiver OFF, vira arpejador */
-#define TICK_US_120 20833u                    /* um pulso a 120 BPM */
 static struct ctl_arp arp;
 static uint8_t arp_key_note[CTL_KEYS];        /* nota que cada tecla mandou ao arp (0xFF = nenhuma) */
-static volatile uint32_t clk_ticks, clk_last_ms, clk_tick_us = TICK_US_120;
+/* A task de roteamento só anota a hora de cada F8; a de controle filtra (ctl_clock) e toca. */
+#define CLK_RING 64u
+static volatile uint32_t clk_at[CLK_RING], clk_w, clk_last_ms;
 static volatile uint8_t clk_seen;
-static uint32_t clk_done, int_last_ms, int_acc_us;
+static struct ctl_clock clk;
+static uint32_t clk_r, int_last_ms, int_acc_us;
 
 /* Rodas: chegam cruas (0..639, ADC*5/8; patch em scan.c). Calibração salva no fim do setor do slot 0.
    Sem calibração: repouso = 1ª leitura e o curso vai sendo aprendido conforme a roda é movida. */
@@ -1028,6 +1030,8 @@ SMK_SIZE void ctl_init(void)
     global_open = global_dirty = global_save = 0;
     ctl_map_init(&map, active, out_midi, 0);
     ctl_arp_init(&arp, arp_out, 0);
+    ctl_clock_init(&clk);
+    clk_r = clk_w;
     arp_load();
     memset(arp_key_note, 0xFF, sizeof arp_key_note);
     current = 0x7F;
@@ -1042,14 +1046,16 @@ int ctl_active(void) { return enabled; }
 /* Pulsos do arp: os do XPS quando ele manda clock, senão gerados no tempo do último BPM medido. */
 SMK_SIZE static void arp_run(uint32_t now)
 {
-    uint32_t tick_us = clk_tick_us, tick_ms = (tick_us + 500u) / 1000u;
+    uint32_t w = clk_w;
+    if (w - clk_r > CLK_RING) clk_r = w - CLK_RING;
+    while (clk_r != w) { ctl_clock_pulse(&clk, clk_at[clk_r % CLK_RING]); ++clk_r; }
+    uint32_t tick_us = clk.tick_us, tick_ms = (tick_us + 500u) / 1000u;
     int ext = clk_seen && now - clk_last_ms < 500u;
     if (ext) {
-        uint32_t t = clk_ticks;
-        while (clk_done != t) { ++clk_done; ctl_arp_tick(&arp, now, tick_ms); }
+        while (ctl_clock_due(&clk, now)) ctl_arp_tick(&arp, now, tick_ms);
         int_acc_us = 0;
     } else if (arp.on) {
-        clk_done = clk_ticks;
+        clk.done = clk.count;
         uint32_t dt = now - int_last_ms;
         int_acc_us += (dt > 1000u ? 1000u : dt) * 1000u;
         while (int_acc_us >= tick_us) { int_acc_us -= tick_us; ctl_arp_tick(&arp, now, tick_ms); }
@@ -1057,6 +1063,8 @@ SMK_SIZE static void arp_run(uint32_t now)
     int_last_ms = now;
     ctl_arp_service(&arp, now, tick_ms);
 }
+
+void ctl_arp_poll(void) { arp_run(fm1_millis()); }
 
 unsigned ctl_bt_features(void) { return bt_on ? FM1_BT_MIDI : 0; }
 
@@ -1390,14 +1398,14 @@ SMK_SIZE void ctl_midi_in(unsigned source, const uint8_t *m, size_t n)
 {
     static uint32_t usb_clock;                   /* o clock do XPS (USB) tem prioridade sobre o do Bluetooth */
     static uint8_t usb_clock_seen;
-    if (m && n && m[0] == 0xF8) {               /* task de roteamento: só conta e mede; o arp roda no ctl_poll */
-        uint32_t now = fm1_millis(), dt = now - clk_last_ms;
+    if (m && n && m[0] == 0xF8) {               /* task de roteamento: só anota a hora; o arp roda no ctl_poll */
+        uint32_t now = fm1_millis();
         if (source == FM1_MIDI_USB) { usb_clock = now; usb_clock_seen = 1; }
         else if (usb_clock_seen && now - usb_clock < 2000u) return;
-        if (clk_seen && dt >= 5u && dt <= 125u)   /* 20..500 BPM; média móvel do intervalo */
-            clk_tick_us = (clk_tick_us * 7u + dt * 1000u) / 8u;
+        clk_at[clk_w % CLK_RING] = now;
         clk_last_ms = now; clk_seen = 1;
-        clk_ticks++;
+        __atomic_signal_fence(__ATOMIC_SEQ_CST);
+        clk_w++;
         fm1_control_request();
         return;
     }
@@ -1467,7 +1475,7 @@ SMK_SIZE void ctl_view_get(struct ctl_view *v)
     if (cal_state == CTL_CAL_PEDAL) { v->wraw[0] = map.pedal_raw == 0xFF ? 0 : map.pedal_raw; v->wraw[1] = (uint16_t)(pcal_hi - pcal_lo); }
     v->arp_on = arp.on; v->arp_hold = arp.hold; v->arp_mode = arp.mode; v->arp_div = arp.div;
     v->clock_ext = clk_seen && fm1_millis() - clk_last_ms < 500u;
-    v->bpm = (uint16_t)((2500000u + clk_tick_us / 2u) / clk_tick_us);
+    v->bpm = clk.bpm;
     v->gsel = global_sel;
     v->help = help_page;
     for (unsigned i = 0; i < CTL_GLOBAL_ITEMS; ++i) v->gval[i] = (int8_t)global_get(i);

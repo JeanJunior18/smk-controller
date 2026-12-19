@@ -366,7 +366,7 @@ static void ctl_help(const struct ctl_view *v)
     unsigned p = v->help - 1u;
     paint_fill(0, 0, 240, 240, BACK);
     paint_fill(0, 0, 240, 26, PANEL);
-    text(6, 6, "AJUDA", 2, ACCENT, PANEL);
+    text(6, 6, "AJUDA", 2, ACCENT, PANEL); text(90, 10, "ASHEROS " CTL_VERSION, 1, TEXT, PANEL);
     t[0] = (char)('0' + v->help); t[1] = '/'; t[2] = (char)('0' + CTL_HELP_PAGES); t[3] = 0;
     ctl_text_right(234, 6, t, 2, DIM, PANEL);
     text(6, 34, titles[p], 2, TEXT, BACK);
@@ -491,8 +491,10 @@ void ctl_screen_run(void)
         paint_priority = 0;
         cache = &saved_cache;
         draw_page(&frame_ble);
+        ctl_arp_poll();
     }
     ctl_mask = 0;
     paint_flush();
+    ctl_arp_poll();
 }
 #endif
