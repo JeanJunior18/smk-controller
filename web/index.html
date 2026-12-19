@@ -157,10 +157,21 @@
         </div>
       </div>
     </section>
+
+    <section class="compat" id="compatibilidade" aria-labelledby="compat-title">
+      <h2 id="compat-title">Compatibilidade</h2>
+      <p class="lead">Funciona com o Roland XPS-10X e com o XPS-60: é só ligar o SMK na porta USB do teclado. No XPS-10 e no XPS-30 não funciona assim, porque, pelo manual, a porta USB deles só aceita pendrive.</p>
+      <h3>Explicação técnica</h3>
+      <ul>
+        <li><strong>XPS-10X e XPS-60:</strong> têm USB MIDI host, ou seja, reconhecem um controlador ligado direto neles. Os dois usam a mesma MIDI. O XPS-60 tem 26 tones a mais: escolha o seu teclado embaixo do desenho.</li>
+        <li><strong>XPS-10 e XPS-30:</strong> pelo manual, não têm USB MIDI host. A porta USB MEMORY é para pendrive, e a USB COMPUTER serve para ligar o teclado a um computador, não a um controlador.</li>
+        <li><strong>Alternativas:</strong> o XPS-30 tem entrada MIDI comum, que pode receber o SMK por um adaptador USB MIDI host. O XPS-10 não tem essa entrada e depende de um computador no meio.</li>
+        <li><strong>Limites nesses dois:</strong> mesmo com a ligação resolvida, os timbres dos presets, o learn e os knobs de delay e reverb geral foram feitos para o XPS-10X/60 e não funcionam neles. Ainda não testamos o SMK no XPS-10 nem no XPS-30.</li>
+      </ul>
+    </section>
   </main>
 
   <footer class="foot">
-    <p>Funciona com o Roland XPS-10X e com o XPS-60, que usam a mesma MIDI. O XPS-60 tem 26 tones a mais: escolha o seu teclado embaixo do desenho.</p>
     <p>Firmware SMK Controller, de código aberto (GPLv3) sobre a base da M-VAVE. O site funciona no Chrome e no Edge, que têm Web MIDI.</p>
     <button type="button" class="coffee" id="pix-copy" data-track="pix-copiar" title="Copiar a chave Pix"><span id="pix-msg" role="status">Curtiu? Me paga um café:</span> <span id="pix">pix@asherlabs.com.br</span></button>
   </footer>

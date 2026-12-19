@@ -285,6 +285,15 @@ a.button.primary:hover { filter: brightness(1.1); }
 .sliders label input { grid-column: 1 / -1; }
 .sliders output { font-family: var(--mono); color: var(--paper); }
 
+.compat { margin: 0 clamp(16px, 4vw, 48px) 32px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--mist); font-size: 14px; line-height: 1.6; }
+.compat h2 { margin: 0 0 8px; color: var(--paper); font-size: 16px; font-weight: 600; }
+.compat h3 { margin: 18px 0 8px; color: var(--paper); font-size: 14px; font-weight: 600; }
+.compat p, .compat ul { margin: 0; max-width: 76ch; }
+.compat .lead { color: var(--paper); font-size: 15px; }
+.compat ul { padding-left: 18px; }
+.compat li + li { margin-top: 6px; }
+.compat strong { color: var(--paper); font-weight: 600; }
+
 .foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px 32px; padding: 24px clamp(16px, 4vw, 48px) 40px; border-top: 1px solid var(--line); color: var(--mist); font-size: 13px; }
 .foot p { margin: 0; max-width: 72ch; }
 .coffee { border: 0; padding: 0; background: none; color: var(--mist); font-size: 13px; font-weight: 400; text-align: right; }
